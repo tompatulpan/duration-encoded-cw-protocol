@@ -13,44 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from protocol.tcp_ts import CWProtocolTCPTimestamp, TCP_TS_PORT
 from audio.sidetone import SidetoneGenerator
-from utils.morse import MORSE_CODE, wpm_to_timing
-
-def send_character(protocol, char, timing, sidetone=None):
-    """Send a single character"""
-    if char == ' ':
-        # Word space (additional delay beyond letter space)
-        time.sleep(timing['word_space'] / 1000.0)
-        return
-    
-    pattern = MORSE_CODE.get(char.upper())
-    if not pattern:
-        return  # Skip unknown characters
-    
-    for i, symbol in enumerate(pattern):
-        # Determine duration
-        if symbol == '.':
-            duration = timing['dit']
-        else:  # '-'
-            duration = timing['dah']
-        
-        # Send key DOWN event with PREVIOUS state duration (UP/spacing)
-        prev_duration = 0 if i == 0 else timing['element_space']
-        protocol.send_packet(True, prev_duration)
-        if sidetone:
-            sidetone.set_key(True)
-        time.sleep(duration / 1000.0)
-        
-        # Send key UP event with PREVIOUS state duration (element)
-        protocol.send_packet(False, duration)
-        if sidetone:
-            sidetone.set_key(False)
-        
-        # Wait element space (unless last element)
-        if i < len(pattern) - 1:
-            time.sleep(timing['element_space'] / 1000.0)
-    
-    # Letter space (wait after character)
-    time.sleep(timing['letter_space'] / 1000.0)
+from utils.morse import wpm_to_timing
+from utils.senders import TCPTSSender
 
 def main():
     parser = argparse.ArgumentParser(description='Test TCP+TS CW Sender (modular)')
@@ -82,6 +46,9 @@ def main():
         except Exception as e:
             print(f"[AUDIO] Warning: Could not initialize audio: {e}")
             print("[AUDIO] Continuing without sidetone")
+    
+    # Create sender
+    sender = TCPTSSender(protocol, sidetone)
     
     print(f"\n[TEST] TCP Timestamp Sender")
     print("[TEST] Using MODULAR protocol structure")
@@ -115,10 +82,10 @@ def main():
             # Send message
             for char in args.message:
                 print(char, end='', flush=True)
-                send_character(protocol, char, timing, sidetone)
+                sender.send_character(char, timing)
             
             # Send EOT
-            protocol.send_eot()
+            sender.send_eot()
             print(" [EOT]")
             
             # Wait between repetitions

@@ -13,60 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from protocol.udp_ts import CWProtocolUDPTimestamp, UDP_TS_PORT
 from audio.sidetone import SidetoneGenerator
-from utils.morse import MORSE_CODE, wpm_to_timing
-
-def send_character(protocol, dest_addr, char, timing, sidetone=None, debug=False):
-    """Send a single character"""
-    if char == ' ':
-        # Word space (additional delay beyond letter space)
-        time.sleep(timing['word_space'] / 1000.0)
-        return
-    
-    pattern = MORSE_CODE.get(char.upper())
-    if not pattern:
-        return  # Skip unknown characters
-    
-    for i, symbol in enumerate(pattern):
-        # Determine duration
-        if symbol == '.':
-            duration = timing['dit']
-        else:  # '-'
-            duration = timing['dah']
-        
-        # Get timestamp before sending
-        if protocol.transmission_start is None:
-            timestamp_ms = 0
-        else:
-            timestamp_ms = int((time.time() - protocol.transmission_start) * 1000)
-        
-        # Send key DOWN event with PREVIOUS state duration (UP/spacing)
-        prev_duration = 0 if i == 0 else timing['element_space']
-        protocol.send_packet(True, prev_duration, dest_addr)
-        if sidetone:
-            sidetone.set_key(True)
-        
-        if debug:
-            print(f"[SEND] DOWN {prev_duration}ms (ts={timestamp_ms}ms)")
-        
-        time.sleep(duration / 1000.0)
-        
-        # Get timestamp for UP event
-        timestamp_ms = int((time.time() - protocol.transmission_start) * 1000)
-        
-        # Send key UP event with PREVIOUS state duration (element)
-        protocol.send_packet(False, duration, dest_addr)
-        if sidetone:
-            sidetone.set_key(False)
-        
-        if debug:
-            print(f"[SEND] UP {timing['element_space']}ms (ts={timestamp_ms}ms)")
-        
-        # Wait element space (unless last element)
-        if i < len(pattern) - 1:
-            time.sleep(timing['element_space'] / 1000.0)
-    
-    # Letter space (wait after character)
-    time.sleep(timing['letter_space'] / 1000.0)
+from utils.morse import wpm_to_timing
+from utils.senders import UDPTSSender
 
 def main():
     parser = argparse.ArgumentParser(description='Test UDP+TS CW Sender (modular)')
@@ -102,6 +50,9 @@ def main():
             print(f"[AUDIO] Warning: Could not initialize audio: {e}")
             print("[AUDIO] Continuing without audio")
     
+    # Create sender
+    sender = UDPTSSender(protocol, dest_addr, sidetone, debug=args.debug)
+    
     print(f"\n[TEST] UDP Timestamp Sender")
     print("[TEST] Using MODULAR protocol structure")
     print(f"[TEST] Target: {args.host}:{args.port}")
@@ -121,11 +72,12 @@ def main():
             
             # Send each character
             for char in args.message:
-                send_character(protocol, dest_addr, char, timing, sidetone, debug=args.debug)
+                print(char, end='', flush=True)
+                sender.send_character(char, timing)
             
             # Send EOT marker
             print(" [EOT]")
-            protocol.send_eot_packet(dest_addr)
+            sender.send_eot()
             
             # Wait for receiver to drain buffer
             if rep < args.repeat - 1:
