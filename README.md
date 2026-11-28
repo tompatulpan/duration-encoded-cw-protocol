@@ -2,6 +2,15 @@
 
 **Real-Time Morse Code Transmission over IP Networks**
 
+![DECW block diagram: paddles and a keyer on the local PC feed a DECW sender, key events travel over UDP or TCP, and a DECW receiver, jitter buffer and GPIO or relay interface key the radio on the remote PC. Radio audio returns to the operator on a separate stream.](Doc/diagrams/two_pc_setup.svg)
+
+*You key on a local PC, the radio keys at a remote site, and DECW carries the
+keying in between. Audio takes its own path - see
+[How It Works in Practice](#how-it-works-in-practice-two-pcs-one-radio) below.
+Diagram source: [`Doc/diagrams/two_pc_setup.svg`](Doc/diagrams/two_pc_setup.svg).*
+
+---
+
 ## What is DECW?
 
 Duration-Encoded CW (DECW) is a protocol for transmitting Morse code timing information over IP networks (UDP/TCP) intended primarily for **remote control**. Unlike text-based approaches, DECW transmits **raw key events with precise timing**, preserving the operator's natural keying rhythm and "fist".
@@ -56,6 +65,69 @@ See [VERSIONS.md](VERSIONS.md) for the project version map. Detailed documentati
 - v2 (active, modular): [`apps/`](apps/) - test senders/receivers using the modular structure
 - v1 (legacy, archived): [`versions/v1-legacy/`](versions/v1-legacy/)
 - Web platform (separate repo): [`../web_platform_tcp/`](../web_platform_tcp/)
+
+---
+
+## How It Works in Practice: Two PCs, One Radio
+
+The picture at the top of this page is the whole system: two machines, where you
+key on one and a radio keys on the other. DECW carries only the keying between
+them - not audio, not rig control.
+
+### What runs where
+
+| Site | Hardware |
+| --- | --- |
+| Local (you) | Paddles or straight key, plus a sound card for sidetone |
+| Remote (radio) | Radio, plus a key interface on GPIO / relay / USB-serial |
+
+Send and receive must come from the same protocol version - v1 and v2 use
+different wire formats. Working pairs:
+
+| Local PC (send) | Remote PC (receive, key the radio) | What you get |
+| --- | --- | --- |
+| `versions/v1-legacy/cw_usb_key_sender_tcp_ts.py <remote-ip>` | `versions/v1-legacy/cw_gpio_output_tcp_ts.py --pin 17 --buffer 150` | The only end-to-end path today that keys a real radio |
+| [`../USB_HID/cw_xiao_sender_tcp_ts.py`](../USB_HID/cw_xiao_sender_tcp_ts.py) `<remote-ip> --wpm 25` | `apps/test_receiver_tcp_ts.py --jitter-buffer 150` | v2 HID paddles, remote side gives audio sidetone only |
+| `apps/test_sender_udp_ts.py <remote-ip> 25 "CQ CQ"` | `apps/test_receiver_udp_ts.py --jitter-buffer 150` | Typed text, useful for bench testing the link |
+
+### What happens on one key press
+
+1. You close the key. The keyer shapes a clean element and the sidetone sounds
+   locally, so your timing feels normal.
+2. When the key returns to up, the sender puts the finished element into a
+   packet: `[UP][duration of the down state]`.
+3. That packet crosses the network as one UDP datagram or one TCP frame.
+4. The receiver queues it in the jitter buffer and plays the state for exactly
+   that duration on the radio key line.
+5. Added latency is roughly network one-way delay plus the buffer. The radio
+   transmits later than you keyed, but with your original rhythm.
+
+The protocol preserves a shape, not a clock:
+
+```
+your hand:    ▁▔▔▁▔▔▔▔▁▔▔▁
+on the wire:  [UP|60][UP|180][UP|60][UP|60][UP|180] ...
+radio key:    ···▁▔▔▁▔▔▔▔▁▔▔▁     same shape, shifted by the buffer
+```
+
+### Points worth knowing
+
+- **Keying is one-way.** Events flow local → remote; TCP+TS acknowledges only at
+  the transport level. You hear the radio through a separate audio path, e.g.
+  JackTrip as described in
+  [hamlib-integration.md](versions/v1-legacy/DOC/hamlib-integration.md).
+- **The remote side must be reachable.** Port-forward UDP 7357 or TCP 7356 on
+  the remote router, or run both PCs over a VPN.
+- **Buffer sizing:** LAN 0 ms, good internet 50-100 ms, poor internet/WiFi
+  150-200 ms.
+- **Version mismatch is silent.** A v1 sender will not drive a v2 receiver, or
+  the reverse - both may even use port 7355. Keep both ends on one version.
+- **v2 receivers are audio-only for now.** The apps in `apps/` produce sidetone
+  but do not drive GPIO, so keying a real radio today means the v1 GPIO output
+  receivers, or wiring `audio/gpio.py` (`GPIOKeyer`) into your own receiver.
+- **PTT is not a DECW signal.** Bit 2 of the header is reserved for it and always
+  sent as 0; the radio follows the key line (break-in), or you switch PTT from
+  the same interface.
 
 ---
 

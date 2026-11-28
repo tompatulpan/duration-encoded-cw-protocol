@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="490" viewBox="0 0 1520 490" font-family="DejaVu Sans, Verdana, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">DECW two-PC remote station block diagram</title>
+<desc id="d">A local PC with paddles, keyer and DECW sender sends duration-encoded key events over UDP or TCP to a remote PC at the radio site, where a DECW receiver, jitter buffer and GPIO or relay interface key the transmitter. Radio audio returns to the operator over a separate stream that is not part of DECW.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#57606a"/></marker><marker id="au" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#a06a1e"/></marker><marker id="arf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#c2410c"/></marker></defs>
+<rect x="0" y="0" width="1520" height="490" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="30" y="60" width="531" height="340" rx="12" fill="#f6f8fa" stroke="#c3ccd6" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="48" y="85" font-size="15" font-weight="700" letter-spacing="0.6" fill="#3d4652">LOCAL PC — operator side</text>
+<rect x="820" y="60" width="680" height="340" rx="12" fill="#f6f8fa" stroke="#c3ccd6" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="838" y="85" font-size="15" font-weight="700" letter-spacing="0.6" fill="#3d4652">REMOTE PC — radio site</text>
+<rect x="40" y="120" width="125" height="96" rx="8" fill="#eef6ff" stroke="#4a8fd4" stroke-width="1.8"/>
+<text x="102.5" y="163.5" font-size="15" font-weight="700" text-anchor="middle" fill='#0b4f8a' font-family="{SANS}">Paddles /</text>
+<text x="102.5" y="182.5" font-size="15" font-weight="700" text-anchor="middle" fill='#0b4f8a' font-family="{SANS}">straight key</text>
+<rect x="208" y="120" width="155" height="96" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.8"/>
+<text x="285.5" y="163.5" font-size="15" font-weight="700" text-anchor="middle" fill='#1f2328' font-family="{SANS}">Keyer</text>
+<text x="285.5" y="182.5" font-size="15" font-weight="700" text-anchor="middle" fill='#1f2328' font-family="{SANS}">iambic / straight</text>
+<rect x="406" y="120" width="145" height="96" rx="8" fill="#eef6ff" stroke="#4a8fd4" stroke-width="1.8"/>
+<text x="478.5" y="154.0" font-size="15" font-weight="700" text-anchor="middle" fill='#0b4f8a' font-family="{SANS}">DECW sender</text>
+<text x="478.5" y="173.0" font-size="12" font-weight="400" text-anchor="middle" fill="#5a6472" font-family="{MONO}">cw_usb_key_sender_</text>
+<text x="478.5" y="192.0" font-size="12" font-weight="400" text-anchor="middle" fill="#5a6472" font-family="{MONO}">tcp_ts.py</text>
+<rect x="594" y="110" width="195" height="116" rx="26" fill="#f3f0ff" stroke="#7c6fd0" stroke-width="1.8" stroke-dasharray="6 4"/>
+<text x="691.5" y="146" font-size="16" font-weight="700" text-anchor="middle" fill="#4a3fa8">INTERNET / LAN</text>
+<text x="691.5" y="172" font-size="13" text-anchor="middle" fill="#4a3fa8" font-family="DejaVu Sans Mono, Consolas, monospace">UDP 7355</text>
+<text x="691.5" y="191" font-size="13" text-anchor="middle" fill="#4a3fa8" font-family="DejaVu Sans Mono, Consolas, monospace">UDP+TS 7357</text>
+<text x="691.5" y="210" font-size="13" text-anchor="middle" fill="#4a3fa8" font-family="DejaVu Sans Mono, Consolas, monospace">TCP+TS 7356</text>
+<rect x="832" y="120" width="145" height="96" rx="8" fill="#eef6ff" stroke="#4a8fd4" stroke-width="1.8"/>
+<text x="904.5" y="154.0" font-size="15" font-weight="700" text-anchor="middle" fill='#0b4f8a' font-family="{SANS}">DECW receiver</text>
+<text x="904.5" y="173.0" font-size="12" font-weight="400" text-anchor="middle" fill="#5a6472" font-family="{MONO}">cw_gpio_output_</text>
+<text x="904.5" y="192.0" font-size="12" font-weight="400" text-anchor="middle" fill="#5a6472" font-family="{MONO}">tcp_ts.py</text>
+<rect x="1020" y="120" width="130" height="96" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.8"/>
+<text x="1085.0" y="163.5" font-size="15" font-weight="700" text-anchor="middle" fill='#1f2328' font-family="{SANS}">Jitter buffer</text>
+<text x="1085.0" y="182.5" font-size="12" font-weight="400" text-anchor="middle" fill="#5a6472" font-family="{MONO}">0–200 ms</text>
+<rect x="1193" y="120" width="140" height="96" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.8"/>
+<text x="1263.0" y="163.5" font-size="15" font-weight="700" text-anchor="middle" fill='#1f2328' font-family="{SANS}">GPIO / relay /</text>
+<text x="1263.0" y="182.5" font-size="15" font-weight="700" text-anchor="middle" fill='#1f2328' font-family="{SANS}">USB-serial</text>
+<rect x="1376" y="120" width="115" height="96" rx="8" fill="#fff4e5" stroke="#d68a2e" stroke-width="1.8"/>
+<text x="1433.5" y="163.5" font-size="15" font-weight="700" text-anchor="middle" fill='#8a4b06' font-family="{SANS}">RADIO</text>
+<text x="1433.5" y="182.5" font-size="15" font-weight="700" text-anchor="middle" fill='#8a4b06' font-family="{SANS}">key input</text>
+<line x1="165" y1="168.0" x2="208" y2="168.0" stroke="#57606a" stroke-width="2.2" marker-end="url(#a)"/>
+<line x1="363" y1="168.0" x2="406" y2="168.0" stroke="#57606a" stroke-width="2.2" marker-end="url(#a)"/>
+<line x1="551" y1="168.0" x2="594" y2="168.0" stroke="#57606a" stroke-width="2.2" marker-end="url(#a)"/>
+<line x1="789" y1="168.0" x2="832" y2="168.0" stroke="#57606a" stroke-width="2.2" marker-end="url(#a)"/>
+<line x1="977" y1="168.0" x2="1020" y2="168.0" stroke="#57606a" stroke-width="2.2" marker-end="url(#a)"/>
+<line x1="1150" y1="168.0" x2="1193" y2="168.0" stroke="#57606a" stroke-width="2.2" marker-end="url(#a)"/>
+<line x1="1333" y1="168.0" x2="1376" y2="168.0" stroke="#57606a" stroke-width="2.2" marker-end="url(#a)"/>
+<line x1="1433.5" y1="216" x2="1433.5" y2="260" stroke="#c2410c" stroke-width="2.2" marker-end="url(#arf)"/>
+<text x="1433.5" y="280" font-size="13" text-anchor="middle" fill="#c2410c" font-weight="700">RF out</text>
+<text x="102.5" y="250" font-size="12.5" text-anchor="middle" fill="#5a6472">your hand closes</text>
+<text x="102.5" y="266" font-size="12.5" text-anchor="middle" fill="#5a6472">the key</text>
+<text x="285.5" y="250" font-size="12.5" text-anchor="middle" fill="#5a6472">shapes clean</text>
+<text x="285.5" y="266" font-size="12.5" text-anchor="middle" fill="#5a6472">elements</text>
+<text x="285.5" y="282" font-size="12.5" text-anchor="middle" fill="#5a6472">sidetone in</text>
+<text x="285.5" y="298" font-size="12.5" text-anchor="middle" fill="#5a6472">headphones</text>
+<text x="478.5" y="318" font-size="12.5" text-anchor="middle" fill="#5a6472">one packet</text>
+<text x="478.5" y="334" font-size="12.5" text-anchor="middle" fill="#5a6472">per key event</text>
+<text x="691.5" y="250" font-size="12.5" text-anchor="middle" fill="#5a6472">[UP|180ms]</text>
+<text x="691.5" y="266" font-size="12.5" text-anchor="middle" fill="#5a6472">= state + duration</text>
+<text x="691.5" y="282" font-size="12.5" text-anchor="middle" fill="#5a6472">of the previous state</text>
+<text x="904.5" y="318" font-size="12.5" text-anchor="middle" fill="#5a6472">replays events</text>
+<text x="904.5" y="334" font-size="12.5" text-anchor="middle" fill="#5a6472">in order</text>
+<text x="1085.0" y="250" font-size="12.5" text-anchor="middle" fill="#5a6472">absorbs jitter,</text>
+<text x="1085.0" y="266" font-size="12.5" text-anchor="middle" fill="#5a6472">delays the start</text>
+<text x="1263.0" y="318" font-size="12.5" text-anchor="middle" fill="#5a6472">relay or</text>
+<text x="1263.0" y="334" font-size="12.5" text-anchor="middle" fill="#5a6472">transistor to</text>
+<text x="1263.0" y="350" font-size="12.5" text-anchor="middle" fill="#5a6472">the key jack</text>
+<text x="1433.5" y="318" font-size="12.5" text-anchor="middle" fill="#5a6472">your rhythm</text>
+<text x="1433.5" y="334" font-size="12.5" text-anchor="middle" fill="#5a6472">on air</text>
+<line x1="1433.5" y1="458" x2="1433.5" y2="398" stroke="#c9a227" stroke-width="1.6" stroke-dasharray="4 4"/>
+<line x1="1433.5" y1="452" x2="285.5" y2="452" stroke="#c9a227" stroke-width="1.8" stroke-dasharray="7 5"/>
+<line x1="285.5" y1="452" x2="285.5" y2="400" stroke="#c9a227" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#au)"/>
+<text x="898.25" y="440" font-size="13" text-anchor="middle" fill="#8a6d10">RX audio back to the operator — separate stream (e.g. JackTrip), not part of DECW</text>
+</svg>
