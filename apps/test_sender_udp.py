@@ -12,31 +12,10 @@ import argparse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from protocol.udp import CWProtocolUDP
+from protocol.stats import CWTimingStats
+from buffer.jitter import JitterBuffer
 from audio.sidetone import SidetoneGenerator
-
-# Morse code dictionary
-MORSE_CODE = {
-    'A': '.-',    'B': '-...',  'C': '-.-.',  'D': '-..',   'E': '.',
-    'F': '..-.',  'G': '--.',   'H': '....',  'I': '..',    'J': '.---',
-    'K': '-.-',   'L': '.-..',  'M': '--',    'N': '-.',    'O': '---',
-    'P': '.--.',  'Q': '--.-',  'R': '.-.',   'S': '...',   'T': '-',
-    'U': '..-',   'V': '...-',  'W': '.--',   'X': '-..-',  'Y': '-.--',
-    'Z': '--..',
-    '0': '-----', '1': '.----', '2': '..---', '3': '...--', '4': '....-',
-    '5': '.....', '6': '-....', '7': '--...', '8': '---..', '9': '----.',
-    '/': '-..-.',  '?': '..--..', '.': '.-.-.-', ',': '--..--',
-}
-
-def wpm_to_timing(wpm):
-    """Convert WPM to timing values in milliseconds"""
-    dit_ms = 1200 // wpm  # PARIS standard
-    return {
-        'dit': dit_ms,
-        'dah': dit_ms * 3,
-        'element_space': dit_ms,
-        'letter_space': dit_ms * 3,
-        'word_space': dit_ms * 7
-    }
+from utils.morse import MORSE_CODE, wpm_to_timing
 
 def send_character(protocol, char, timing, sidetone=None):
     """Send a single character"""
