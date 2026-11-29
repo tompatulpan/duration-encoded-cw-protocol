@@ -38,3 +38,6 @@ temp/
 **/CW_PROTOCOL_SPECIFICATION.md
 **/FEC/
 **/*fec*
+
+# Local-only assistant instructions
+.github/copilot-instructions.md
