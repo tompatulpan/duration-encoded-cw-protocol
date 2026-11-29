@@ -112,8 +112,11 @@ radio key:    ···▁▔▔▁▔▔▔▔▁▔▔▁     same shape, shifted
 - **Keying is one-way.** Events flow local → remote; TCP+TS acknowledges only at
   the transport level. You hear the radio through a separate audio path, for
   example JackTrip.
-- **The remote side must be reachable.** Port-forward UDP 7355, UDP 7357 or TCP
-  7356, matching the variant you use, or run both PCs over a VPN.
+- **The remote side must be reachable, and protected.** Run both PCs over a VPN,
+  or forward UDP 7355, UDP 7357 or TCP 7356 (matching the variant you use) with
+  a firewall rule that only allows your sender's address. DECW has no
+  authentication, so anyone who reaches the port can key the radio - see
+  [security considerations](Doc/DECW_PROTOCOL_SPECIFICATION.md#11-security-considerations).
 - **Buffer sizing:** LAN 0 ms, good internet 50-100 ms, poor internet/WiFi
   150-200 ms.
 - **A delay is heard, not swallowed.** The buffer carries lateness into the
@@ -343,12 +346,12 @@ The GPIO line follows playout timing, so run the receiver with a jitter buffer
 ### Protocol Specifications
 
 - [DECW Protocol Specification](Doc/DECW_PROTOCOL_SPECIFICATION.md) - wire format, timing model and receiver rules for all three variants
-- [Event Batching Proposal](Doc/EVENT_BATCHING_PROPOSAL.md) - not implemented, background only
+- [Event Batching Proposal](Doc/EVENT_BATCHING_PROPOSAL.md) - WebSocket (web platform) idea, not implemented, background only
 
 ### Implementation Documentation
 
 - **[VERSIONS.md](VERSIONS.md)** - project version map and directory layout
-- **[Doc/WINDOWS_NATIVE_APPS.md](Doc/WINDOWS_NATIVE_APPS.md)** - native Windows application notes
+- **[versions/v1-legacy/DOC/](versions/v1-legacy/DOC/)** - v1 documents, including the Windows packaging plan and the original TCP-TS spec
 - **[../web_platform_tcp/README.md](../web_platform_tcp/README.md)** - web platform guide (separate project)
   - WebSocket implementation
   - Browser requirements
@@ -365,7 +368,7 @@ The GPIO line follows playout timing, so run the receiver with a jitter buffer
 - ✅ Reference Morse decoder for testing (`utils/decoder.py`, `--decode` on the receivers)
 - ✅ Automated loopback test harness (wire format + all three pairs)
 - ✅ Audio sidetone
-- ✅ GPIO output (Raspberry Pi)
+- ✅ GPIO output class for Raspberry Pi (`audio/gpio.py`; not yet wired into the receiver apps)
 - ✅ Iambic keyer (via `keyer/` wrapper around `../vail-adapter-lib`)
 
 **Related projects:**

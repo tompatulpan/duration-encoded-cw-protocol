@@ -19,7 +19,7 @@ is correct and this document has a bug.
 
 DECW carries Morse key state and timing from a sender to a receiver so a remote
 radio can be keyed with the operator's own rhythm. It carries no audio, no rig
-control, and no PTT (see §3.1). Keying is one-way: the receiver never reports
+control, and no PTT (see §3.2). Keying is one-way: the receiver never reports
 keying back to the sender.
 
 Three variants are specified, each with its own port:
@@ -81,7 +81,8 @@ that the receiver will faithfully play back at the wrong tempo.
 
 The v2 senders put exactly one event byte or event record in each packet. The
 base-UDP parser accepts several event bytes per datagram (§4.2), but no sender
-uses that; batching is only a proposal in `Doc/EVENT_BATCHING_PROPOSAL.md`.
+uses that; batching is only a proposal in `Doc/EVENT_BATCHING_PROPOSAL.md`
+(written for the WebSocket platform, not for DECW packets).
 
 ---
 
@@ -286,6 +287,21 @@ loss accounting.
 Same record as UDP+TS (`[seq][0xFF][0x00][timestamp]`) inside a length-prefixed
 frame; the epoch is cleared and the connection is finished.
 
+### 6.5 Connection loss without EOT
+
+If the connection closes or breaks without an EOT, `recv_packet()` returns the
+same `None` it returns for EOT, so the receiver app treats it as an end of
+transmission: it drains, prints `[DISCONNECTED]`, resets the buffer and waits
+for a new connection.
+
+A receiver **must** release the key (play an UP) when this happens, because a
+sender that dies while the key is down never sends the UP. **Known gap:** the
+current receiver does not. The reset clears the queue and the stuck-key watchdog
+of §7, so a key that was DOWN stays DOWN until the next transmission. With the
+sidetone this is an endless tone; with `audio/gpio.py` wired in it would hold
+the transmitter keyed. Until this is fixed, do not key a real transmitter from
+a receiver without an external timeout.
+
 ---
 
 ## 7. Shared receiver rules
@@ -296,7 +312,7 @@ frame; the epoch is cleared and the connection is finished.
 | --- | --- |
 | Buffer range | 0-1000 ms; above 1000 ms a warning is printed |
 | Skip instead of play | only when an event is more than 2 s late (guards a stalled thread or a suspended machine; normal network delay never reaches it) |
-| Stuck-key watchdog | forces an UP if the key stays DOWN with no activity for `max(2 s, 2 x buffer)` |
+| Stuck-key watchdog | forces an UP if the key stays DOWN with no activity for `max(2 s, 2 x buffer)`; cleared by a connection reset, so it does not cover §6.5 |
 | Direction | every event is played late rather than dropped, so lateness is heard as a shift in rhythm |
 | EOT | drains until the queue is empty and the last scheduled event has ended |
 
@@ -377,3 +393,27 @@ tempo check that every state is held for its true length) and
 
 Decoding is a test aid, not a protocol function. A delay that garbles decoded
 text is acceptable; a delay that garbles the keyed output is not.
+
+---
+
+## 11. Security considerations
+
+DECW has no authentication, no encryption and no integrity check. The
+`client_id` byte of the base-UDP header is an identifier, not a credential.
+
+- **Anyone who can reach the port can key the radio.** The receivers bind all
+  interfaces by default (`0.0.0.0`, or `''` for UDP+TS) and play whatever
+  arrives. UDP sources can be spoofed, and the UDP receivers accept packets from
+  any address: a packet from a new address restarts timeline sync (§5.3).
+- **TCP+TS** is first come, first served: with a backlog of 1 and one connection
+  served at a time, a client that connects and stays silent blocks the real
+  sender until it disconnects.
+- **Nothing is confidential.** Key timing is sent in the clear and can be read
+  and replayed by anyone on the path.
+
+Operating a transmitter from a remote key is the licensee's responsibility, so
+do not expose the DECW ports directly to the internet. Run the link over a VPN
+(WireGuard, SSH or similar tunnel for TCP+TS), or restrict the source address in
+the firewall, and bind the receiver to the VPN interface where the app allows it.
+Port forwarding, as mentioned in the README, is only appropriate with a source
+restriction. Authentication is not part of the protocol today.

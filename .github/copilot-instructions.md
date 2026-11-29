@@ -25,7 +25,9 @@ buffer/jitter.py     JitterBuffer (relative + timestamp-based scheduling)
 audio/sidetone.py    SidetoneGenerator (PyAudio, optional)
 audio/gpio.py        GPIOKeyer (RPi.GPIO, optional)
 keyer/               Wrapper around ../vail-adapter-lib (IambicKeyer)
+utils/               morse.py, senders.py, decoder.py (shared by apps and tests)
 apps/                Test senders/receivers for each transport
+tests/               loopback_test.py, decoder_test.py, digital_roundtrip_test.py
 ```
 
 **Key rules:**
@@ -39,15 +41,24 @@ apps/                Test senders/receivers for each transport
 
 ## Protocol Semantics (critical)
 
+The full normative description is
+[Doc/DECW_PROTOCOL_SPECIFICATION.md](../Doc/DECW_PROTOCOL_SPECIFICATION.md);
+where it and the code disagree, the code is correct.
+
 - A packet describes a state transition plus the **duration of the previous
   state**. Receiver plays the previous state for its duration, then switches.
-- v2 packet format: 4-byte header (flags / sequence / client_id) + one event
-  byte per key event (bit 7 = key-down, bits 6-0 = encoded duration).
-- v2 timing codec caps at 384 ms (1 ms resolution up to 63 ms, 2 ms to 126,
-  8 ms to 384). Word/letter spaces are not packetized - senders sleep for
-  them and the receiver's buffer resets its timeline on word-space gaps.
-- Timestamp variants add a 4-byte relative timestamp (ms since first packet
-  of the transmission) for burst-resistant absolute scheduling.
+- Base UDP packet format: 3-byte header (flags / sequence / client_id) + one
+  event byte per key event (bit 7 = key-down, bits 6-0 = encoded duration), so
+  a data packet is 4 bytes.
+- The base-UDP timing codec caps at **376 ms** on the wire (the 8 ms band
+  saturates there, not at the nominal 384 ms; 1 ms resolution up to 63 ms, 2 ms
+  to 126, 8 ms above). Word/letter spaces are not packetized - senders sleep for
+  them. On base UDP the receiver's buffer resets its timeline on word-space
+  gaps; the timestamp variants have no such cap and use the sender's clock.
+- Timestamp variants (UDP+TS, TCP+TS) use a 7-8 byte record instead of the
+  header: sequence, state, 1-2 byte duration in raw ms, and a 4-byte timestamp
+  (ms since the first packet of the transmission) for burst-resistant absolute
+  scheduling.
 - Ports: UDP duration 7355, TCP+TS 7356, UDP+TS 7357. Note that v1 and v2
   use **different packet formats on the same port 7355** - they are not
   wire-compatible.

@@ -4,6 +4,10 @@
 **Date**: December 17, 2025  
 **Author**: Documentation for Windows packaging strategy
 
+> **v1 planning document.** It covers the flat v1 scripts (`cw_*_sender*.py`),
+> not the v2 packages. Nothing described here is implemented. The v2 protocol
+> is specified in [`Doc/DECW_PROTOCOL_SPECIFICATION.md`](../../../Doc/DECW_PROTOCOL_SPECIFICATION.md).
+
 ## Overview
 
 This document describes the approach for packaging CW protocol senders as native Windows executables (.exe) with persistent settings management. The goal is to make the senders accessible to Windows users without requiring Python installation.
@@ -1007,8 +1011,8 @@ volume = 0.3
 ## References
 
 ### Related Documentation
-- `Doc/DECW_PROTOCOL_SPECIFICATION.md` - v2 protocol details
-- `versions/v1-legacy/DOC/TCP_TS_PROTOCOL_SPECIFICATION.md` - v1 TCP-TS spec (the scripts listed above are v1)
+- [`Doc/DECW_PROTOCOL_SPECIFICATION.md`](../../../Doc/DECW_PROTOCOL_SPECIFICATION.md) - v2 protocol details
+- [`TCP_TS_PROTOCOL_SPECIFICATION.md`](TCP_TS_PROTOCOL_SPECIFICATION.md) - v1 TCP-TS spec (the scripts listed above are v1)
 
 ### External Resources
 - PyInstaller docs: https://pyinstaller.org/en/stable/

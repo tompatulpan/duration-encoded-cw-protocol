@@ -1,5 +1,13 @@
 # Event Batching Protocol - Implementation Proposal
 
+> **Status: not implemented. Scope: WebSocket web platform, not DECW.**
+> This proposal is written for the JSON/WebSocket messages of
+> [`../../web_platform_tcp/`](../../web_platform_tcp/). It does not describe any
+> DECW wire format in this repository, and no v2 sender produces batches. The
+> idea (several events per message, sequence numbers for loss detection) is
+> only relevant to DECW as background, see
+> [DECW_PROTOCOL_SPECIFICATION.md](DECW_PROTOCOL_SPECIFICATION.md) §2.5.
+
 ## Overview
 
 Currently, each CW event (tone_start/tone_end) is sent as an individual WebSocket message. This proposal introduces **event batching** to improve network efficiency and provide natural error recovery.

@@ -50,7 +50,7 @@ The migration is complete. The original January 2026 planning documents
 (`MIGRATION_STATUS.md`, `RESTRUCTURE_MIGRATION.md`, `TESTING_RESULTS.md`)
 are parked in `temp/` and superseded by this file. Deliberate deviations
 from the original plan: no duration-based TCP module (only `tcp_ts.py`),
-no `transport/` or `utils/` layers, and no pip packaging - `keyer/` wraps
+no `transport/` layer, and no pip packaging - `keyer/` wraps
 `../vail-adapter-lib` via a path shim instead.
 
 Important notes:
