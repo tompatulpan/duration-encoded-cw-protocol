@@ -5,17 +5,14 @@ Test TCP Timestamp Receiver - Using modular protocol structure
 
 import sys
 import os
-import time
 import argparse
 
 # Add parent directory to path for module imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from protocol.tcp_ts import CWProtocolTCPTimestamp, TCP_TS_PORT
-from protocol.stats import CWTimingStats
 from buffer.jitter import JitterBuffer
-from audio.sidetone import SidetoneGenerator
-from utils.decoder import SimpleMorseDecoder
+from utils.receiver_output import ReceiverOutput, make_sidetone
 
 def main():
     parser = argparse.ArgumentParser(description='Test TCP+TS CW Receiver (modular)')
@@ -35,57 +32,17 @@ def main():
         print("[ERROR] Failed to bind TCP socket")
         return 1
     
-    # Create statistics tracker
-    stats = CWTimingStats()
-    
-    # Create audio sidetone (if enabled)
-    sidetone = None
-    if not args.no_audio:
-        try:
-            sidetone = SidetoneGenerator(frequency=700)  # 700 Hz for RX
-            print("[AUDIO] Sidetone enabled at 700 Hz")
-        except Exception as e:
-            print(f"[AUDIO] Warning: Could not initialize audio: {e}")
-            print("[AUDIO] Continuing without audio (visual only)")
+    # Sidetone, decoding and statistics
+    output = ReceiverOutput(None if args.no_audio else make_sidetone(),
+                            decode=args.decode, wpm=args.wpm)
     
     # Create jitter buffer
     jitter_buffer = JitterBuffer(args.jitter_buffer)
     jitter_buffer.debug = args.debug
     print(f"[BUFFER] Jitter buffer: {args.jitter_buffer}ms (timestamp-based scheduling)")
     
-    # Create Morse decoder (if enabled)
-    decoder = SimpleMorseDecoder(wpm=args.wpm) if args.decode else None
-    last_decoded = [""]
-    show_decoded = [True]  # pause live updates while the buffer drains
-    
-    # Playout callback
-    def handle_event(key_down, duration_ms):
-        """Handle CW event (audio + visual + decoding)"""
-        if sidetone:
-            sidetone.set_key(key_down)
-        
-        # Decode Morse if enabled
-        if decoder:
-            decoder.add_event(key_down, duration_ms)
-            decoded_text = decoder.get_decoded_text().strip()
-            if show_decoded[0] and decoded_text and decoded_text != last_decoded[0]:
-                last_decoded[0] = decoded_text
-                sys.stdout.write(f"\r[DECODED] {decoded_text}  ")
-                sys.stdout.flush()
-        else:
-            # Visual feedback
-            state = "■" if key_down else "·"
-            sys.stdout.write(state)
-            sys.stdout.flush()
-        
-        # Track statistics
-        stats.add_event(key_down, duration_ms)
-    
     # Start jitter buffer
-    jitter_buffer.start(handle_event)
-    
-    # Synchronization state
-    sender_timeline_offset = None  # Time offset between sender and receiver clocks
+    jitter_buffer.start(output.handle_event)
     
     print(f"\n[TEST] TCP Timestamp Receiver listening on port {args.port}")
     print("[TEST] Using MODULAR protocol structure")
@@ -102,67 +59,32 @@ def main():
                 break
             
             print(f"[CONNECTED] Client: {addr[0]}:{addr[1]}")
-            sender_timeline_offset = None  # Reset for new connection
+            jitter_buffer.reset_connection("new connection")
             
-            last_sequence = -1
             packet_count = 0
-            lost_packets = 0
             
             # Receive packets from this connection
             while protocol.is_connected():
                 result = protocol.recv_packet()
                 
-                if result is None:
-                    # EOT or connection closed
-                    show_decoded[0] = False   # the live line is finalised below
-                    print()                   # close the live decode line
-
-                    # Drain first: the remaining events still have to be played
-                    # out (and decoded) before the text is complete
-                    jitter_buffer.drain_buffer()
-
-                    if protocol.is_connected():
-                        print("[EOT] End of transmission")
+                if result is None or result[0] == 'EOT':
+                    # EOT is the normal end; None means the connection died
+                    # without one, possibly with the key still down. Either
+                    # way the buffer drains and releases the key.
+                    if result is None:
+                        message = "[DISCONNECTED] Client disconnected"
                     else:
-                        print("[DISCONNECTED] Client disconnected")
-                    
-                    if decoder:
-                        decoded_text = decoder.flush().strip()
-                        print(f"[DECODED] {decoded_text}")
-                        decoder.reset()
-                        last_decoded[0] = ""
-                    show_decoded[0] = True
-                    
-                    # Show statistics
-                    if packet_count > 0:
-                        print("\n[BUFFER] Statistics:")
-                        buffer_stats = jitter_buffer.get_stats()
-                        for key, value in buffer_stats.items():
-                            if isinstance(value, float):
-                                print(f"  {key}: {value:.1f}")
-                            else:
-                                print(f"  {key}: {value}")
-                    
-                    # Reset for next transmission
-                    sender_timeline_offset = None
+                        message = "[EOT] End of transmission"
+                    output.end_transmission(jitter_buffer, message,
+                                            show_buffer_stats=packet_count > 0)
                     jitter_buffer.reset_connection("EOT")
-                    print()
                     break
                 
                 key_down, duration_ms, timestamp_ms = result
                 packet_count += 1
                 
-                # Synchronize timeline on first packet
-                if sender_timeline_offset is None:
-                    sender_timeline_offset = time.time() - (timestamp_ms / 1000.0)
-                    if args.debug:
-                        print(f"[DEBUG] Timeline synchronized: offset = {sender_timeline_offset:.3f}s")
-                
-                # Calculate sender's event time in our clock
-                sender_event_time = sender_timeline_offset + (timestamp_ms / 1000.0)
-                
-                # Add to jitter buffer with timestamp-based scheduling
-                jitter_buffer.add_event_ts(key_down, duration_ms, sender_event_time)
+                # Schedule on the sender's clock, mapped onto ours
+                jitter_buffer.add_event_sender_ts(key_down, duration_ms, timestamp_ms)
     
     except KeyboardInterrupt:
         print("\n\n[TEST] Stopping receiver...")
@@ -170,26 +92,17 @@ def main():
     finally:
         # Cleanup
         jitter_buffer.stop()
-        if sidetone:
-            sidetone.close()
+        if output.sidetone:
+            output.sidetone.close()
         protocol.close()
         
         # Print statistics
         print("\n" + "=" * 60)
         print("RECEPTION STATISTICS")
         print("=" * 60)
-        print(f"Total connections: (multiple)")
+        print("Total connections: (multiple)")
         
-        timing_stats = stats.get_stats()
-        if timing_stats.get('total_events', 0) > 0:
-            print(f"Total events: {timing_stats['total_events']}")
-            print("\nTIMING ANALYSIS")
-            print("-" * 60)
-            if 'avg_dit_ms' in timing_stats:
-                print(f"Average dit: {timing_stats['avg_dit_ms']:.1f}ms")
-                print(f"Estimated WPM: {timing_stats.get('wpm', 0):.1f}")
-            if 'avg_dah_ms' in timing_stats:
-                print(f"Average dah: {timing_stats['avg_dah_ms']:.1f}ms")
+        output.print_timing_stats()
         print("=" * 60)
         print("[TEST] Receiver stopped")
     

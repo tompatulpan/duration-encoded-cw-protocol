@@ -29,6 +29,7 @@ import contextlib
 import os
 import socket
 import sys
+import threading
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,13 +62,14 @@ class VirtualClock:
 
 @contextlib.contextmanager
 def virtual_time(clock):
-    """Route every time.time()/time.sleep() through the virtual clock."""
-    real_time, real_sleep = time.time, time.sleep
-    time.time, time.sleep = clock.time, clock.sleep
+    """Route every time.time()/monotonic()/sleep() through the virtual clock."""
+    real = time.time, time.monotonic, time.sleep
+    time.time = time.monotonic = clock.time
+    time.sleep = clock.sleep
     try:
         yield clock
     finally:
-        time.time, time.sleep = real_time, real_sleep
+        time.time, time.monotonic, time.sleep = real
 
 
 class DatagramSink:
@@ -176,7 +178,7 @@ def roundtrip_tcp_ts(message, wpm):
         events = []
         while True:
             result = protocol.recv_packet()
-            if result is None:
+            if result is None or result[0] == 'EOT':
                 break
             events.append(result)
 
@@ -264,7 +266,7 @@ def tempo_tcp_ts(message, wpm, buffer_ms=0):
         events = []
         while True:
             result = protocol.recv_packet()
-            if result is None:
+            if result is None or result[0] == 'EOT':
                 break
             events.append(result)
 
@@ -273,6 +275,122 @@ def tempo_tcp_ts(message, wpm, buffer_ms=0):
         for key_down, duration_ms, timestamp_ms in events:
             buffer.add_event_ts(key_down, duration_ms, start + timestamp_ms / 1000.0)
         return _spans(_drain(buffer))
+
+
+def _tick(clock, step):
+    """Advance the virtual clock and give the playout thread real time to run."""
+    clock.sleep(step)
+    threading.Event().wait(0.002)
+
+
+def check_key_is_always_released(report):
+    """A key that is down must get its UP, whatever happens to the link.
+
+    A sender that dies between its DOWN and its UP never sends the UP. The
+    receiver must not leave the key down: the sidetone would drone on, and a
+    keyed transmitter would stay on the air.
+    """
+    def run(action):
+        clock = VirtualClock(1000.0)
+        heard = []
+        with virtual_time(clock):
+            buffer = JitterBuffer(0)
+            buffer.start(lambda key_down, duration: heard.append(key_down))
+            buffer.add_event_ts(True, 0, clock.now)
+            deadline = clock.now + 1
+            while not heard and clock.now < deadline:
+                _tick(clock, 0.001)
+            action(buffer, clock)
+            buffer.stop()
+        return heard
+
+    def until_released(buffer, clock):
+        deadline = clock.now + 10
+        while buffer.last_key_down_time is not None and clock.now < deadline:
+            _tick(clock, 0.05)
+
+    heard = run(lambda buffer, clock: buffer.reset_connection("link lost"))
+    report('jitter buffer: reset releases a key that is down',
+           heard == [True, False], str(heard))
+
+    heard = run(lambda buffer, clock: buffer.drain_buffer())
+    report('jitter buffer: EOT drain releases a key that is down',
+           heard == [True, False], str(heard))
+
+    heard = run(until_released)
+    report('jitter buffer (TS): the stuck-key watchdog releases a silent key',
+           heard == [True, False], str(heard))
+
+    heard = run(lambda buffer, clock: None)
+    report('jitter buffer: stop releases a key that is down',
+           heard == [True, False], str(heard))
+
+
+def check_flush_discards_queued_events(report):
+    """Events queued before a flush must not play after it."""
+    clock = VirtualClock(1000.0)
+    heard = []
+    with virtual_time(clock):
+        buffer = JitterBuffer(300)
+        buffer.start(lambda key_down, duration: heard.append(key_down))
+        buffer.add_event_ts(True, 0, clock.now)
+        buffer.add_event_ts(False, 48, clock.now + 0.048)
+        buffer.reset_connection("new connection")
+        buffer.add_event_ts(True, 0, clock.now)   # first event of the new connection
+        deadline = clock.now + 2
+        while len(heard) < 1 and clock.now < deadline:
+            _tick(clock, 0.01)
+        buffer.stop()
+    report('jitter buffer: a flush drops stale events, keeps new ones',
+           heard[:1] == [True], str(heard))
+
+
+def check_sender_clock_anchors_to_fastest_packet(report):
+    """The sender clock offset must follow the fastest packet, not the first."""
+    clock = VirtualClock(1000.0)
+    with virtual_time(clock):
+        buffer = JitterBuffer(0)
+        clock.now = 1000.30                      # first packet was delayed 200 ms
+        first = buffer.sender_event_time(0)
+        clock.now = 1000.30                      # then a packet at its true pace
+        buffer.sender_event_time(100)
+        clock.now = 1000.30
+        later = buffer.sender_event_time(200)
+        buffer.reset_sender_clock()
+        clock.now = 1001.0
+        fresh = buffer.sender_event_time(0)
+    report('jitter buffer: sender clock follows the fastest packet',
+           abs(first - 1000.30) < 1e-6 and abs(later - 1000.30) < 1e-6
+           and abs(fresh - 1001.0) < 1e-6,
+           f'first={first:.3f} later={later:.3f} fresh={fresh:.3f}')
+
+
+def check_tcp_eot_differs_from_disconnect(report):
+    """EOT and a dropped connection must be told apart by the receiver."""
+    clock = VirtualClock()
+    with virtual_time(clock):
+        protocol = CWProtocolTCPTimestamp()
+        protocol.sock = StreamSink()
+        protocol.connected = True
+        TCPTSSender(protocol).send_packet(True, 0)
+        protocol.send_eot()
+        first = protocol.recv_packet()
+        eot = protocol.recv_packet()
+        closed = protocol.recv_packet()
+    report('TCP+TS: EOT is reported as EOT',
+           first is not None and first[0] is True and eot is not None and eot[0] == 'EOT',
+           f'{first} {eot}')
+    report('TCP+TS: a connection closed without EOT returns None',
+           closed is None and not protocol.connected, str(closed))
+
+    protocol = CWProtocolTCPTimestamp()
+    protocol.sock = StreamSink()
+    protocol.connected = True
+    protocol.sock.sendall(b'\x00\x03abc')                  # malformed frame
+    protocol.sock.sendall(b'\x00\x07\x00\x01\x30\x00\x00\x00\x30')   # valid: DOWN, 48 ms
+    result = protocol.recv_packet()
+    report('TCP+TS: a malformed frame is skipped, not taken for EOT',
+           result == (True, 48, 48), str(result))
 
 
 def check_queue_order(report):
@@ -315,8 +433,9 @@ def check_late_events_are_heard(report):
             deadline = clock.now + 5
             while (not buffer.event_queue.empty()) and clock.now < deadline:
                 clock.sleep(0.001)
+            played = list(heard)   # stop() releases a key left down; not an event
             buffer.stop()
-        return heard, buffer.stats_dropped
+        return played, buffer.stats_dropped
 
     heard, skipped = play(0.7)
     report('jitter buffer: a 700 ms delay is played, not swallowed',
@@ -435,6 +554,10 @@ def run_checks(report):
     check_queue_order(report)
     check_late_events_are_heard(report)
     check_ts_delay_shifts_not_collapses(report)
+    check_key_is_always_released(report)
+    check_flush_discards_queued_events(report)
+    check_sender_clock_anchors_to_fastest_packet(report)
+    check_tcp_eot_differs_from_disconnect(report)
 
     for name, roundtrip in VARIANTS:
         for wpm in (15, 20, 25, 30, 40, 50, 60):

@@ -25,7 +25,8 @@ buffer/jitter.py     JitterBuffer (relative + timestamp-based scheduling)
 audio/sidetone.py    SidetoneGenerator (PyAudio, optional)
 audio/gpio.py        GPIOKeyer (RPi.GPIO, optional)
 keyer/               Wrapper around ../vail-adapter-lib (IambicKeyer)
-utils/               morse.py, senders.py, decoder.py (shared by apps and tests)
+utils/               morse.py, senders.py, decoder.py, receiver_output.py
+                     (shared by apps and tests)
 apps/                Test senders/receivers for each transport
 tests/               loopback_test.py, decoder_test.py, digital_roundtrip_test.py
 ```

@@ -39,7 +39,8 @@ buffer/     jitter.py (JitterBuffer - relative and timestamp-based scheduling)
 audio/      sidetone.py (SidetoneGenerator), gpio.py (GPIOKeyer)
 keyer/      wrapper around ../vail-adapter-lib (IambicKeyer, IambicKeyerSync)
 utils/      morse.py (MORSE_CODE, timing), senders.py (BaseSender and the
-            per-variant senders), decoder.py (SimpleMorseDecoder)
+            per-variant senders), decoder.py (SimpleMorseDecoder),
+            receiver_output.py (sidetone/decode/stats shared by the receivers)
 apps/       test senders/receivers for UDP, UDP+TS and TCP+TS
 tests/      loopback_test.py          wire format, all pairs over sockets, decode
             decoder_test.py           key events -> text, 10-60 WPM

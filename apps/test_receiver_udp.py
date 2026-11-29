@@ -12,10 +12,12 @@ import argparse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from protocol.udp import CWProtocolUDP
-from protocol.stats import CWTimingStats
 from buffer.jitter import JitterBuffer
-from audio.sidetone import SidetoneGenerator
-from utils.decoder import SimpleMorseDecoder
+from utils.receiver_output import ReceiverOutput, make_sidetone
+
+# Unbuffered mode has no watchdog: a key down this long with no packets at all
+# has lost its UP (a dropped datagram or EOT) and is released
+UNBUFFERED_STUCK_KEY_S = 2.0
 
 def main():
     parser = argparse.ArgumentParser(description='Test UDP CW Receiver (modular)')
@@ -31,24 +33,9 @@ def main():
     protocol = CWProtocolUDP(port=args.port)
     protocol.bind()
     
-    # Create statistics tracker
-    stats = CWTimingStats()
-    
-    # Create Morse decoder (if enabled)
-    decoder = SimpleMorseDecoder(wpm=args.wpm) if args.decode else None
-    # Use a list to store last_decoded so it can be modified in handle_event
-    last_decoded = [""]
-    show_decoded = [True]  # pause live updates while the buffer drains
-    
-    # Create audio sidetone (if enabled)
-    sidetone = None
-    if not args.no_audio:
-        try:
-            sidetone = SidetoneGenerator(frequency=700)  # 700 Hz for RX
-            print("[AUDIO] Sidetone enabled at 700 Hz")
-        except Exception as e:
-            print(f"[AUDIO] Warning: Could not initialize audio: {e}")
-            print("[AUDIO] Continuing without audio (visual only)")
+    # Sidetone, decoding and statistics
+    output = ReceiverOutput(None if args.no_audio else make_sidetone(),
+                            decode=args.decode, wpm=args.wpm)
     
     # Create jitter buffer (if enabled)
     jitter_buffer = None
@@ -56,39 +43,7 @@ def main():
         jitter_buffer = JitterBuffer(args.jitter_buffer)
         jitter_buffer.debug = args.debug
         print(f"[BUFFER] Jitter buffer enabled: {args.jitter_buffer}ms")
-    
-    # Playout callback
-    def handle_event(key_down, duration_ms):
-        """Handle CW event (audio + visual + decoding)"""
-        # Audio
-        if sidetone:
-            sidetone.set_key(key_down)
-        
-        # Decode Morse if enabled
-        if decoder:
-            decoder.add_event(key_down, duration_ms)
-            decoded_text = decoder.get_decoded_text().strip()
-            if show_decoded[0] and decoded_text and decoded_text != last_decoded[0]:
-                # Only print when decoded text changes
-                last_decoded[0] = decoded_text
-                sys.stdout.write(f"\r[DECODED] {decoded_text}  ")
-                sys.stdout.flush()
-        else:
-            # Original visual feedback (raw key states)
-            state = "■" if key_down else "·"
-            sys.stdout.write(state)
-            sys.stdout.flush()
-        
-        # Track statistics
-        stats.add_event(key_down, duration_ms)
-    
-    # Start jitter buffer if enabled
-    if jitter_buffer:
-        jitter_buffer.start(handle_event)
-    else:
-        # For unbuffered mode, we need to handle events directly
-        # But the handle_event is called from recv_packet processing
-        pass
+        jitter_buffer.start(output.handle_event)
     
     print(f"\n[TEST] UDP Receiver listening on port {args.port}")
     print("[TEST] Using MODULAR protocol structure")
@@ -109,10 +64,12 @@ def main():
             # Receive packet
             packet = protocol.recv_packet(timeout=1.0)
             if packet is None:
+                if not jitter_buffer:
+                    output.release_key(min_hold=UNBUFFERED_STUCK_KEY_S)
                 continue
             
             packet_count += 1
-            arrival_time = time.time()
+            arrival_time = time.monotonic()
             
             # Debug first packet arrival
             if packet_count == 1 and args.debug:
@@ -126,31 +83,7 @@ def main():
             
             # Check for EOT
             if packet.get('eot'):
-                show_decoded[0] = False   # the live line is finalised below
-                print()                   # close the live decode line
-                if jitter_buffer:
-                    # Drain first: the remaining events still have to be played
-                    # out (and decoded) before the text is complete
-                    jitter_buffer.drain_buffer()
-
-                print("[EOT] End of transmission")
-
-                if decoder:
-                    decoded_text = decoder.flush().strip()
-                    print(f"[DECODED] {decoded_text}")
-                    decoder.reset()
-                    last_decoded[0] = ""
-                show_decoded[0] = True
-
-                if jitter_buffer:
-                    print("\n[BUFFER] Statistics:")
-                    buffer_stats = jitter_buffer.get_stats()
-                    for key, value in buffer_stats.items():
-                        if isinstance(value, float):
-                            print(f"  {key}: {value:.1f}")
-                        else:
-                            print(f"  {key}: {value}")
-                print()
+                output.end_transmission(jitter_buffer)
                 last_arrival_time = None  # Reset for next transmission
                 continue
             
@@ -173,7 +106,6 @@ def main():
                     
                     # Debug: show scheduling info
                     if args.debug:
-                        # Calculate when this will play (relative scheduling)
                         queue_depth = jitter_buffer.event_queue.qsize()
                         state_str = "DOWN" if key_down else "UP"
                         print(f"[DEBUG] {state_str} {duration_ms}ms, arrival_gap={arrival_gap_ms:.1f}ms, queue_depth={queue_depth}")
@@ -182,7 +114,7 @@ def main():
                     if args.debug:
                         state_str = "DOWN" if key_down else "UP"
                         print(f"[DEBUG] {state_str} {duration_ms}ms (immediate playout)")
-                    handle_event(key_down, duration_ms)
+                    output.handle_event(key_down, duration_ms)
     
     except KeyboardInterrupt:
         print("\n\n[TEST] Stopping receiver...")
@@ -191,8 +123,10 @@ def main():
         # Cleanup
         if jitter_buffer:
             jitter_buffer.stop()
-        if sidetone:
-            sidetone.close()
+        else:
+            output.release_key()
+        if output.sidetone:
+            output.sidetone.close()
         protocol.close()
         
         # Print statistics
@@ -205,15 +139,7 @@ def main():
             loss_rate = (lost_packets / (packet_count + lost_packets)) * 100
             print(f"Loss rate: {loss_rate:.1f}%")
         
-        timing_stats = stats.get_stats()
-        if timing_stats.get('total_events', 0) > 0:
-            print("\nTIMING ANALYSIS")
-            print("-" * 60)
-            if 'avg_dit_ms' in timing_stats:
-                print(f"Average dit: {timing_stats['avg_dit_ms']:.1f}ms")
-                print(f"Estimated WPM: {timing_stats.get('wpm', 0):.1f}")
-            if 'avg_dah_ms' in timing_stats:
-                print(f"Average dah: {timing_stats['avg_dah_ms']:.1f}ms")
+        output.print_timing_stats()
         print("=" * 60)
         print("[TEST] Receiver stopped")
 

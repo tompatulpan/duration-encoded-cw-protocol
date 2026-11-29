@@ -33,7 +33,7 @@ class CWProtocolUDP(CWProtocolBase):
         # Set buffer size for better burst handling
         try:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024*1024)
-        except:
+        except OSError:
             pass  # Ignore if not supported
     
     def bind(self, host='0.0.0.0'):
@@ -42,7 +42,7 @@ class CWProtocolUDP(CWProtocolBase):
         # Set buffer size for better burst handling
         try:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024*1024)
-        except:
+        except OSError:
             pass  # Ignore if not supported
         self.sock.bind((host, self.port))
     

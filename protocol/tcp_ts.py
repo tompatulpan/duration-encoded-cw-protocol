@@ -90,7 +90,7 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
             if self.sock:
                 try:
                     self.sock.close()
-                except:
+                except OSError:
                     pass
                 self.sock = None
             raise
@@ -113,10 +113,10 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
             with self.lock:
                 # Initialize transmission start time on first packet
                 if self.transmission_start is None:
-                    self.transmission_start = time.time()
+                    self.transmission_start = time.monotonic()
                 
                 # Calculate relative timestamp (ms since transmission start)
-                relative_time_ms = int((time.time() - self.transmission_start) * 1000)
+                relative_time_ms = int((time.monotonic() - self.transmission_start) * 1000)
                 
                 # Build packet
                 sequence = self.sequence_number
@@ -149,7 +149,7 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
             if self.sock:
                 try:
                     self.sock.close()
-                except:
+                except OSError:
                     pass
                 self.sock = None
             raise
@@ -169,7 +169,7 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
                 if self.transmission_start is None:
                     relative_time_ms = 0
                 else:
-                    relative_time_ms = int((time.time() - self.transmission_start) * 1000)
+                    relative_time_ms = int((time.monotonic() - self.transmission_start) * 1000)
                 packet += struct.pack('!I', relative_time_ms)
                 
                 # Frame and send
@@ -189,47 +189,55 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
         Receive and parse timestamped packet
         
         Returns:
-            (key_down, duration_ms, timestamp_ms) tuple on success
-            None on EOT or connection error
-        """
-        if not self.connected or not self.sock:
-            return None
+            (key_down, duration_ms, timestamp_ms) tuple for a data packet
+            ('EOT', 0, timestamp_ms) for the end-of-transmission marker
+            None if the connection closed or failed (no EOT was received)
         
-        try:
-            # Read length prefix (2 bytes)
-            while len(self.recv_buffer) < 2:
-                chunk = self.sock.recv(4096)
-                if not chunk:
-                    self.connected = False
-                    return None
-                self.recv_buffer += chunk
-            
-            # Parse length
-            length = struct.unpack('!H', self.recv_buffer[:2])[0]
-            self.recv_buffer = self.recv_buffer[2:]
-            
-            # Read packet data
-            while len(self.recv_buffer) < length:
-                chunk = self.sock.recv(4096)
-                if not chunk:
-                    self.connected = False
-                    return None
-                self.recv_buffer += chunk
-            
-            # Extract packet
-            packet = self.recv_buffer[:length]
-            self.recv_buffer = self.recv_buffer[length:]
-            
-            # Parse packet
-            if len(packet) < 7:  # Min: seq(1) + state(1) + dur(1) + ts(4)
+        Frames that are not a valid record are skipped.
+        """
+        while True:
+            if not self.connected or not self.sock:
                 return None
             
-            sequence = packet[0]
+            try:
+                # Read length prefix (2 bytes)
+                while len(self.recv_buffer) < 2:
+                    chunk = self.sock.recv(4096)
+                    if not chunk:
+                        self.connected = False
+                        return None
+                    self.recv_buffer += chunk
+                
+                # Parse length
+                length = struct.unpack('!H', self.recv_buffer[:2])[0]
+                self.recv_buffer = self.recv_buffer[2:]
+                
+                # Read packet data
+                while len(self.recv_buffer) < length:
+                    chunk = self.sock.recv(4096)
+                    if not chunk:
+                        self.connected = False
+                        return None
+                    self.recv_buffer += chunk
+                
+                # Extract packet
+                packet = self.recv_buffer[:length]
+                self.recv_buffer = self.recv_buffer[length:]
+                
+            except Exception as e:
+                print(f"[TCP] Recv error: {e}")
+                self.connected = False
+                return None
+            
+            # Only 7 (1-byte duration) and 8 (2-byte duration) byte records exist
+            if len(packet) not in (7, 8):
+                continue
+            
             state = packet[1]
             
             # Check for EOT
             if state == 0xFF:
-                return None
+                return ('EOT', 0, struct.unpack('!I', packet[3:7])[0])
             
             # Parse duration
             if len(packet) == 7:  # 1-byte duration
@@ -239,14 +247,7 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
                 duration_ms = struct.unpack('!H', packet[2:4])[0]
                 timestamp_ms = struct.unpack('!I', packet[4:8])[0]
             
-            key_down = (state == 0x01)
-            
-            return (key_down, duration_ms, timestamp_ms)
-            
-        except Exception as e:
-            print(f"[TCP] Recv error: {e}")
-            self.connected = False
-            return None
+            return (state == 0x01, duration_ms, timestamp_ms)
     
     def bind(self, host='0.0.0.0'):
         """
@@ -262,7 +263,7 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
             if self.listen_sock:
                 try:
                     self.listen_sock.close()
-                except:
+                except OSError:
                     pass
             
             self.listen_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -287,7 +288,7 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
             if self.sock:
                 try:
                     self.sock.close()
-                except:
+                except OSError:
                     pass
                 self.sock = None
             
@@ -319,7 +320,7 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
         if self.sock:
             try:
                 self.sock.close()
-            except:
+            except OSError:
                 pass
             self.sock = None
         
@@ -327,6 +328,6 @@ class CWProtocolTCPTimestamp(CWProtocolBase):
         if self.listen_sock:
             try:
                 self.listen_sock.close()
-            except:
+            except OSError:
                 pass
             self.listen_sock = None

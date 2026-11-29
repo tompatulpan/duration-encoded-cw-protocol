@@ -54,10 +54,9 @@ class JitterBuffer:
         # State validation
         self.expected_key_state = None  # None = first event, True = DOWN, False = UP
         self.state_errors = 0
-        self.suppress_state_errors = False  # Suppress errors during FEC recovery with gaps
         
         # Watchdog for stuck key-down detection
-        self.last_key_down_time = None  # When key last went down
+        self.last_key_down_time = None  # When the key that is currently down went down (None = up)
         self.last_activity_time = None  # When last event was added (for stuck detection)
         # Stuck timeout adapts to buffer size (minimum 2s, or 2x buffer size)
         self.max_stuck_duration = max(2.0, (buffer_ms * 2) / 1000.0)
@@ -68,6 +67,15 @@ class JitterBuffer:
         # break the tie - sorting every UP ahead of every DOWN at that
         # instant and inverting the keying.
         self._queue_seq = 0
+
+        # Serialises playout against flushes. A flush raises _flush_seq, and
+        # the playout thread discards any event queued before that point, even
+        # one it had already taken off the queue.
+        self._play_lock = threading.Lock()
+        self._flush_seq = 0
+
+        # Sender clock mapped onto this machine's clock (see sender_event_time)
+        self._sender_offset = None
         
         # Debug mode
         self.debug = False
@@ -128,14 +136,12 @@ class JitterBuffer:
         """Add event to buffer using RELATIVE timing to preserve tempo"""
         
         # Update activity time for watchdog
-        self.last_activity_time = time.time()
+        self.last_activity_time = time.monotonic()
         
         # Validate state transition (DOWN/UP must alternate)
         if self.expected_key_state is not None and key_down == self.expected_key_state:
             self.state_errors += 1
-            # Only print error if not suppressed (FEC gaps can cause state mismatches)
-            if not self.suppress_state_errors:
-                print(f"\n[ERROR] Invalid state: got {'DOWN' if key_down else 'UP'} twice in a row (error #{self.state_errors})")
+            print(f"\n[ERROR] Invalid state: got {'DOWN' if key_down else 'UP'} twice in a row (error #{self.state_errors})")
             # Don't return - try to continue anyway
         self.expected_key_state = key_down  # Track last state seen
         
@@ -143,16 +149,11 @@ class JitterBuffer:
         if self.last_arrival and (arrival_time - self.last_arrival) > 2.0:
             self.last_event_end_time = None
             self.last_event_start = None
-            # Clear old events from queue
-            while not self.event_queue.empty():
-                try:
-                    self.event_queue.get_nowait()
-                except queue.Empty:
-                    break
+            self._flush_queue()
         
         # Calculate playout time using RELATIVE timing
         # Each event starts when the previous event ends (preserves tempo)
-        now = time.time()
+        now = time.monotonic()
         
         # Track arrival gap for debug and statistics
         arrival_gap = 0
@@ -236,9 +237,9 @@ class JitterBuffer:
             duration_ms: Duration in milliseconds
             sender_event_time: Absolute time when sender generated this event (in receiver's clock)
         """
-        arrival_time = time.time()
+        arrival_time = time.monotonic()
         now = arrival_time
-        
+        self.last_activity_time = now  # arms the stuck-key watchdog
         # Schedule playout: the sender's own event time, shifted by the buffer.
         absolute_time = sender_event_time + self.buffer_ms / 1000.0
         playout_time = absolute_time
@@ -292,6 +293,31 @@ class JitterBuffer:
             self.stats_max_queue = queue_size
         
         self.last_arrival = arrival_time
+
+    def sender_event_time(self, timestamp_ms):
+        """Map a sender timestamp (ms since its first packet) to this clock.
+
+        The sender's clock has no fixed relation to ours, so the offset comes
+        from the packets themselves. Every packet gives offset = arrival -
+        timestamp, and a packet that was delayed on the way gives a larger one.
+        Keeping the smallest offset seen anchors the grid to the fastest packet
+        instead of whichever happened to arrive first: if the first packet were
+        delayed, the grid would sit late for the whole transmission, and if it
+        were the fastest, every later packet would look late.
+        """
+        sender_time = timestamp_ms / 1000.0
+        offset = time.monotonic() - sender_time
+        if self._sender_offset is None or offset < self._sender_offset:
+            self._sender_offset = offset
+        return self._sender_offset + sender_time
+
+    def add_event_sender_ts(self, key_down, duration_ms, timestamp_ms):
+        """add_event_ts() for a raw sender timestamp in milliseconds."""
+        self.add_event_ts(key_down, duration_ms, self.sender_event_time(timestamp_ms))
+
+    def reset_sender_clock(self):
+        """Forget the sender clock offset (new sender, new transmission)."""
+        self._sender_offset = None
     
     def start(self, callback):
         """Start playout thread
@@ -303,76 +329,117 @@ class JitterBuffer:
         self.running = True
         self.thread = threading.Thread(target=self._playout_loop, daemon=True)
         self.thread.start()
+
+    def release_key(self):
+        """Play an UP if the key is currently down; return True if it was.
+
+        A key that is down must always get its UP. If the sender dies, the link
+        drops or the queue is flushed while the key is down, the UP never
+        arrives and the key would stay down - an endless tone, or a keyed
+        transmitter. The duration reported is how long the key was down.
+        """
+        with self._play_lock:
+            return self._release_key_locked()
+
+    def _release_key_locked(self):
+        if self.last_key_down_time is None:
+            return False
+        held_ms = int((time.monotonic() - self.last_key_down_time) * 1000)
+        self.last_key_down_time = None
+        self.expected_key_state = None
+        if self.callback:
+            self.callback(False, held_ms)
+        return True
+
+    def _flush_queue(self):
+        """Drop everything queued and make sure the key ends up released."""
+        with self._play_lock:
+            self._flush_seq = self._queue_seq
+            while True:
+                try:
+                    self.event_queue.get_nowait()
+                except queue.Empty:
+                    break
+            self._release_key_locked()
+
+    def _check_watchdog(self):
+        """Release a key that has been down with no incoming events for too long."""
+        if self.last_key_down_time is None or self.last_activity_time is None:
+            return
+        idle = time.monotonic() - self.last_activity_time
+        if idle > self.max_stuck_duration:
+            print(f"\n[WARNING] Key stuck DOWN (no activity for {idle:.1f}s) - forcing UP")
+            self.release_key()
     
     def _playout_loop(self):
         """Play out events at the right time"""
         while self.running:
-            # Check for stuck key-down state (no activity while key is down)
-            if self.last_key_down_time is not None and self.last_activity_time is not None:
-                time_since_activity = time.time() - self.last_activity_time
-                if time_since_activity > self.max_stuck_duration:
-                    print(f"\n[WARNING] Key stuck DOWN (no activity for {time_since_activity:.1f}s) - forcing UP")
-                    # Force key up to recover from stuck state
-                    if self.callback:
-                        self.callback(False, 10)  # Short UP event to reset
-                    self.last_key_down_time = None
-                    self.expected_key_state = False  # Reset to UP state
+            self._check_watchdog()
             
             try:
                 # Get next event (non-blocking with timeout)
-                playout_time, _seq, key_down, duration_ms = self.event_queue.get(timeout=0.01)
-                
-                # Wait until playout time
-                now = time.time()
-                delay = playout_time - now
-                
-                if delay > 0:
-                    time.sleep(delay)
-                elif delay < -self.MAX_LATENESS:
-                    # A delay must be heard, not swallowed: playing the event
-                    # late keeps every element on the air, only shifted. Only a
-                    # pathological stall (a suspended machine, a frozen thread)
-                    # is skipped, because replaying seconds of backlog would
-                    # dump it as a burst.
-                    self.stats_dropped += 1
-                    print(f"\n[WARNING] Skipped event {(-delay * 1000):.0f}ms late "
-                          f"(link stalled, {self.stats_dropped} skipped)")
-                    self.last_event_start = None  # re-anchor the next arrival
-                    continue
+                playout_time, seq, key_down, duration_ms = self.event_queue.get(timeout=0.01)
+            except queue.Empty:
+                continue
+
+            # Wait until playout time
+            delay = playout_time - time.monotonic()
+            
+            if delay > 0:
+                time.sleep(delay)
+            elif delay < -self.MAX_LATENESS:
+                # A delay must be heard, not swallowed: playing the event
+                # late keeps every element on the air, only shifted. Only a
+                # pathological stall (a suspended machine, a frozen thread)
+                # is skipped, because replaying seconds of backlog would
+                # dump it as a burst.
+                self.stats_dropped += 1
+                print(f"\n[WARNING] Skipped event {(-delay * 1000):.0f}ms late "
+                      f"(link stalled, {self.stats_dropped} skipped)")
+                self.last_event_start = None  # re-anchor the next arrival
+                # The skipped event may have been the UP of a key that is down
+                self.release_key()
+                continue
+            
+            with self._play_lock:
+                if seq < self._flush_seq:
+                    continue  # queued before a flush while we were waiting
                 
                 # Track key-down time for watchdog
                 if key_down:
-                    self.last_key_down_time = time.time()
+                    self.last_key_down_time = time.monotonic()
                 else:
                     self.last_key_down_time = None
                 
                 # Play out event
                 if self.callback:
                     self.callback(key_down, duration_ms)
-                
-            except queue.Empty:
-                continue
     
     def drain_buffer(self, timeout=2.0):
         """Wait for buffer to empty (called on EOT)
 
         The queue can be empty while the last event is still playing out, so
-        also wait for the scheduled end of the last known event.
+        also wait for the scheduled end of the last known event. A key still
+        down afterwards is released: a transmission that ends on a DOWN has
+        lost its final UP.
         """
-        start = time.time()
-        while (time.time() - start) < timeout:
-            now = time.time()
+        start = time.monotonic()
+        while (time.monotonic() - start) < timeout:
+            now = time.monotonic()
             if self.event_queue.empty():
                 if self.last_event_end_time is None or now >= self.last_event_end_time:
                     break
             time.sleep(0.01)
+
+        # Anything still queued after the timeout is stale; this also
+        # releases the key.
+        self._flush_queue()
         
         # Note: We deliberately do NOT reset last_event_end_time here
         # This allows continuous operation without buffer delay resets
         # Note: We also do NOT reset recent_gaps - network characteristics persist!
         # Only reset state validation to allow starting fresh
         self.expected_key_state = None
-        self.last_key_down_time = None  # Clear watchdog
     
     def reset_connection(self, reason="connection reset"):
         """Full reset for new connection - clears all state including gap statistics"""
@@ -381,17 +448,14 @@ class JitterBuffer:
         self.last_event_start = None
         self.last_arrival = None
         
-        # Clear queue
-        while not self.event_queue.empty():
-            try:
-                self.event_queue.get_nowait()
-            except queue.Empty:
-                break
+        # Clear the queue and release a key that is still down, so a sender
+        # that vanished mid-element cannot leave the key stuck
+        self._flush_queue()
         
         # Reset state validation
         self.expected_key_state = None
-        self.last_key_down_time = None
         self.last_activity_time = None
+        self._sender_offset = None
         
         # Reset gap statistics (new connection may have different network characteristics)
         self.recent_gaps = []
@@ -399,25 +463,12 @@ class JitterBuffer:
         if self.debug:
             print(f"\n[DEBUG] Full buffer reset ({reason})")
     
-    def reset_state_tracking(self, reason="FEC block with gaps"):
-        """Reset state validation (useful when FEC blocks have gaps)"""
-        self.expected_key_state = None
-        self.last_key_down_time = None  # Clear watchdog
-        self.last_activity_time = time.time()  # Reset activity timer
-        if self.debug:
-            print(f"\n[DEBUG] State tracking reset ({reason})")
-    
-    def suppress_state_validation(self, suppress=True):
-        """Suppress state error messages (during FEC recovery with gaps)"""
-        self.suppress_state_errors = suppress
-        if self.debug and suppress:
-            print("\n[DEBUG] State validation errors suppressed (FEC gaps expected)")
-    
     def stop(self):
-        """Stop playout thread"""
+        """Stop playout thread, leaving the key up"""
         self.running = False
         if hasattr(self, 'thread'):
             self.thread.join(timeout=1.0)
+        self.release_key()
     
     def get_stats(self):
         """Get buffer statistics"""

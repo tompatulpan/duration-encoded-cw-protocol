@@ -258,7 +258,7 @@ Morse table rather than from the sender, so a shift between states cannot hide.
 | `buffer/` | `jitter.py` - jitter buffer, relative and timestamp-based scheduling |
 | `audio/` | `sidetone.py` (`SidetoneGenerator`), `gpio.py` (`GPIOKeyer`) |
 | `keyer/` | Iambic keyer wrapper around `../vail-adapter-lib` |
-| `utils/` | `morse.py` (Morse table, WPM timing), `senders.py` (`BaseSender` and the per-variant senders), `decoder.py` |
+| `utils/` | `morse.py` (Morse table, WPM timing), `senders.py` (`BaseSender` and the per-variant senders), `decoder.py`, `receiver_output.py` (sidetone, decode and statistics shared by the receiver apps) |
 | `apps/` | Test senders and receivers for the three variants |
 | `tests/` | Loopback harness and the two focused suites |
 | `Doc/` | Protocol specification and supporting documents |

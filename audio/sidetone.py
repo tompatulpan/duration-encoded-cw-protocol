@@ -29,7 +29,7 @@ def suppress_alsa_messages():
     try:
         asound = cdll.LoadLibrary('libasound.so.2')
         asound.snd_lib_error_set_handler(c_error_handler)
-    except:
+    except Exception:
         pass  # Not on Linux or ALSA not available
 
 
@@ -142,7 +142,7 @@ class SidetoneGenerator:
             # Write to stream (blocking but fast)
             try:
                 self.stream.write(samples.tobytes(), exception_on_underflow=False)
-            except:
+            except Exception:
                 pass  # Stream closed or error
     
     def set_key(self, key_down):

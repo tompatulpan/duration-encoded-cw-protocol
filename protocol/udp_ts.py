@@ -42,11 +42,11 @@ class CWProtocolUDPTimestamp(CWProtocolBase):
         """
         # Initialize transmission start time on first packet
         if self.transmission_start is None:
-            self.transmission_start = time.time()
+            self.transmission_start = time.monotonic()
             timestamp_ms = 0
         else:
             # Calculate relative timestamp (milliseconds since start)
-            timestamp_ms = int((time.time() - self.transmission_start) * 1000)
+            timestamp_ms = int((time.monotonic() - self.transmission_start) * 1000)
         
         # Encode packet
         state_byte = 1 if key_down else 0
@@ -136,7 +136,7 @@ class CWProtocolUDPTimestamp(CWProtocolBase):
         # EOT packet: [sequence] [0xFF] [0x00] [timestamp]
         timestamp_ms = 0
         if self.transmission_start is not None:
-            timestamp_ms = int((time.time() - self.transmission_start) * 1000)
+            timestamp_ms = int((time.monotonic() - self.transmission_start) * 1000)
         
         timestamp_bytes = struct.pack('!I', timestamp_ms)
         

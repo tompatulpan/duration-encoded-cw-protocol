@@ -115,7 +115,10 @@ from the same interface.
 Only the timestamp variants carry a clock, and it is the sender's, expressed as
 milliseconds since the first packet of the transmission. There is no
 synchronised time base and no requirement on absolute clock accuracy; the
-receiver derives an offset from the first packet it sees (see §5.3).
+receiver derives an offset from the packets it sees (see §5.3). Both ends
+measure intervals with a monotonic clock (`time.monotonic()`), so a wall-clock
+adjustment such as an NTP step in the middle of a transmission cannot disturb
+timestamps or scheduling.
 
 ---
 
@@ -231,9 +234,16 @@ is bound to an ephemeral local port and sends to the receiver's port 7357.
 
 ### 5.3 Receiver
 
-- On the first packet (and on the first packet from a new sender address) the
-  receiver computes `offset = now - timestamp/1000`. Every event's absolute time
-  is then `offset + timestamp/1000`.
+- Every packet gives `offset = now - timestamp/1000`, and the receiver keeps the
+  **smallest** offset seen since the transmission (or sender address) began.
+  Every event's absolute time is `offset + timestamp/1000`. A packet delayed on
+  the way produces a larger offset and is ignored, so the grid is anchored to
+  the fastest packet rather than to whichever arrived first: a delayed first
+  packet would otherwise put the grid late for the whole transmission. A new
+  sender address resets the offset (and the jitter buffer); so does EOT.
+  Clock drift between the machines is not tracked; it is negligible over a
+  single transmission (50 ppm is 3 ms per minute) and the chaining floor below
+  absorbs it.
 - Playout is `absolute + buffer`, but floored by the chained value described in
   §4.7: `playout = max(absolute + buffer, previous start + duration)`. The floor
   is not a fallback branch, it applies to every event. Its purpose is to
@@ -276,8 +286,8 @@ must reconnect.** Reusing the socket after EOT is not part of the protocol.
 ### 6.3 Receiver
 
 Per connection, the receiver clears its timeline offset and resets the jitter
-buffer (including gap statistics) before playing. Scheduling and the chaining
-floor follow §5.3. The word-space re-anchoring of §4.7 does not apply here: the
+buffer (including gap statistics) before playing. Scheduling, the offset rule
+and the chaining floor follow §5.3. The word-space re-anchoring of §4.7 does not apply here: the
 absolute grid already re-anchors on the sender's own clock. Because TCP
 guarantees delivery and order, the sequence byte is carried but not used for
 loss accounting.
@@ -285,22 +295,20 @@ loss accounting.
 ### 6.4 EOT
 
 Same record as UDP+TS (`[seq][0xFF][0x00][timestamp]`) inside a length-prefixed
-frame; the epoch is cleared and the connection is finished.
+frame; the epoch is cleared and the connection is finished. A receiver sees it
+as `('EOT', 0, timestamp)`, distinct from a closed connection.
 
 ### 6.5 Connection loss without EOT
 
-If the connection closes or breaks without an EOT, `recv_packet()` returns the
-same `None` it returns for EOT, so the receiver app treats it as an end of
-transmission: it drains, prints `[DISCONNECTED]`, resets the buffer and waits
-for a new connection.
+If the connection closes or breaks without an EOT, the receiver's
+`recv_packet()` returns `None` (an EOT is returned as `'EOT'`, never as `None`).
+The receiver app then does what it does at EOT - drains, reports, resets the
+buffer, waits for a new connection - but prints `[DISCONNECTED]` instead of
+`[EOT]`. Frames that are not a valid 7- or 8-byte record are skipped.
 
-A receiver **must** release the key (play an UP) when this happens, because a
-sender that dies while the key is down never sends the UP. **Known gap:** the
-current receiver does not. The reset clears the queue and the stuck-key watchdog
-of §7, so a key that was DOWN stays DOWN until the next transmission. With the
-sidetone this is an endless tone; with `audio/gpio.py` wired in it would hold
-the transmitter keyed. Until this is fixed, do not key a real transmitter from
-a receiver without an external timeout.
+A sender that dies while the key is down never sends the UP, so the receiver
+releases the key itself (§7). Without that, the sidetone would drone on and a
+transmitter wired to `audio/gpio.py` would stay keyed.
 
 ---
 
@@ -312,9 +320,14 @@ a receiver without an external timeout.
 | --- | --- |
 | Buffer range | 0-1000 ms; above 1000 ms a warning is printed |
 | Skip instead of play | only when an event is more than 2 s late (guards a stalled thread or a suspended machine; normal network delay never reaches it) |
-| Stuck-key watchdog | forces an UP if the key stays DOWN with no activity for `max(2 s, 2 x buffer)`; cleared by a connection reset, so it does not cover §6.5 |
+| Key release | a key that is down always gets its UP, played with the time it was down. It is forced on EOT (after the drain), on a connection reset or lost TCP connection, when an event is skipped, when the buffer is stopped, and by the watchdog below |
+| Stuck-key watchdog | forces an UP if the key stays DOWN with no incoming event for `max(2 s, 2 x buffer)`; active in all three variants |
 | Direction | every event is played late rather than dropped, so lateness is heard as a shift in rhythm |
 | EOT | drains until the queue is empty and the last scheduled event has ended |
+
+A receiver without a jitter buffer (`test_receiver_udp.py` at 0 ms) has no
+watchdog of its own; the app releases the key at EOT and after 2 s with no
+packets at all.
 
 Counters reported at EOT: `timeline_shifts`, `timeline_shifts_after_gap`,
 `max_queue_depth`, `skipped_events`, and delay min/average/max with

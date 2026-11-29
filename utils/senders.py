@@ -222,7 +222,7 @@ class UDPTSSender(BaseSender):
     def before_send_packet(self, key_down, duration_ms):
         """Track transmission start time."""
         if self.protocol.transmission_start is None:
-            self.transmission_start = time.time()
+            self.transmission_start = time.monotonic()
     
     def send_packet(self, key_down, duration_ms):
         """Send packet via UDP-TS protocol."""
@@ -235,7 +235,7 @@ class UDPTSSender(BaseSender):
     def log_send(self, key_down, duration_ms):
         """Log with timestamp."""
         if self.protocol.transmission_start is not None:
-            timestamp_ms = int((time.time() - self.protocol.transmission_start) * 1000)
+            timestamp_ms = int((time.monotonic() - self.protocol.transmission_start) * 1000)
             state = "DOWN" if key_down else "UP"
             print(f"[SEND] {state} {duration_ms}ms (ts={timestamp_ms}ms)")
         else:
