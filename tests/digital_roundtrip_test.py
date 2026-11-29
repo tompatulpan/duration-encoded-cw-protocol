@@ -367,10 +367,11 @@ def run_checks(report):
         check_tempo(report, f'{name} tempo', tempo('C', 25), 'C', 25,
                     tolerance=tolerance)
 
-    # Slow keying: the base variant caps timings at 384 ms, so a 10 wpm word
-    # space (840 ms) cannot be expressed. Letters must still be correct.
+    # Slow keying: the base variant caps timings at 376 ms, so a 10 wpm word
+    # space (840 ms) arrives clamped. The decoder reads a saturated spacing as
+    # a word break, so even base UDP keeps the word gap.
     text = roundtrip_udp('CQ DE', 10)
-    report('UDP: letters survive at 10 wpm', text.replace(' ', '') == 'CQDE', text)
+    report('UDP: full spacing at 10 wpm (saturated spacing)', text == 'CQ DE', text)
     for name, roundtrip in (('UDP+TS', roundtrip_udp_ts), ('TCP+TS', roundtrip_tcp_ts)):
         text = roundtrip('CQ DE', 10)
         report(f'{name}: full spacing at 10 wpm', text == 'CQ DE', text)

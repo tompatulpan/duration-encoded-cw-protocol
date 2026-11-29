@@ -26,9 +26,10 @@ class SimpleMorseDecoder:
 
     Decoding is a pure recomputation over the events received so far, which
     keeps the calibration global instead of committing to a decision after two
-    events. The dit length is taken as the lower quartile of every observed
-    duration: element spaces and dits cluster at one dit, while letter spaces,
-    word spaces and dahs sit far above. Keying speed therefore needs no
+    events: the text is rebuilt each time and can only improve as evidence
+    arrives. The dit length is the shortest meaningful duration seen, since a
+    dit and an element space share it while dahs, letter spaces and word
+    spaces sit at multiples above. Keying speed therefore needs no
     configuration, and a sloppy hand key still decodes.
 
     Keys on the event tuples are ``(key_down, duration_ms, timestamp)`` where
@@ -39,6 +40,7 @@ class SimpleMorseDecoder:
     CHAR_SPACE_MAX = 3.5     # spacings above 3.5 dits are word breaks
     MIN_ELEMENT = 0.3        # elements shorter than this are noise
     MIN_PLAUSIBLE = 12.0     # nothing shorter than this is real keying (~100 WPM)
+    SATURATED_SPACING = 376.0  # top code point of the base format (0x7F)
     MAX_EVENTS = 20000       # safety cap for a single transmission
 
     def __init__(self, wpm=None):
@@ -89,7 +91,7 @@ class SimpleMorseDecoder:
                 if raw and spacing >= self.ELEMENT_SPACE_MAX * dit:
                     text.append(self._pattern_to_char(raw, dit))
                     raw = []
-                    if spacing >= self.CHAR_SPACE_MAX * dit:
+                    if self._is_word_gap(spacing, dit):
                         if not text or text[-1] != ' ':
                             text.append(' ')
             else:
@@ -98,6 +100,18 @@ class SimpleMorseDecoder:
         if raw:
             text.append(self._pattern_to_char(raw, dit))
         return ''.join(text), dit
+
+    def _is_word_gap(self, spacing, dit):
+        """Word break by ratio, or because the base format saturated.
+
+        The base UDP format cannot express a spacing above 376 ms, so a word
+        space at slow speed arrives clamped: at 10 WPM it is 840 ms on the air
+        but 376 on the wire. A clamped spacing means "at least this long",
+        which at those speeds is a word break even though the ratio of the dit
+        is too small for the normal test to see it.
+        """
+        return (spacing >= self.CHAR_SPACE_MAX * dit
+                or spacing >= self.SATURATED_SPACING)
 
     def _measure(self, events):
         """Collect spacings and element durations from the events."""

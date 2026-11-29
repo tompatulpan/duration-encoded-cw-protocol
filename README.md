@@ -120,11 +120,13 @@ radio key:    ···▁▔▔▁▔▔▔▔▁▔▔▁     same shape, shifted
   the remote router, or run both PCs over a VPN.
 - **Buffer sizing:** LAN 0 ms, good internet 50-100 ms, poor internet/WiFi
   150-200 ms.
-- **Slow keying loses word gaps on base UDP.** That format caps a timing at
-  384 ms, which is 7 dits only from about 22 WPM upwards. Word gaps stay
-  readable down to roughly 11 WPM because the decoder allows for the cap; below
-  that the words run together. The timestamp variants carry raw milliseconds
-  and are unaffected, so use UDP+TS or TCP+TS for very slow keying.
+- **Slow keying compresses word gaps on base UDP.** That format caps a timing
+  at 384 ms, and the largest value it can actually carry decodes as 376 ms -
+  which is 7 dits only from about 22 WPM upwards. Below that the word gap
+  arrives clamped, so the gap you hear is shorter than 7 dits. Decoding still
+  recovers the word break, because a saturated spacing is read as "at least
+  this long". The timestamp variants carry raw milliseconds and are unaffected,
+  so use UDP+TS or TCP+TS for very slow keying.
 - **Version mismatch is silent.** A v1 sender will not drive a v2 receiver, or
   the reverse - both may even use port 7355. Keep both ends on one version.
 - **v2 receivers are audio-only for now.** The apps in `apps/` produce sidetone
