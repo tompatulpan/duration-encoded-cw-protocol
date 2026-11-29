@@ -240,6 +240,7 @@ class JitterBuffer:
         arrival_time = time.monotonic()
         now = arrival_time
         self.last_activity_time = now  # arms the stuck-key watchdog
+        arrival_gap = (arrival_time - self.last_arrival) if self.last_arrival else 0
         # Schedule playout: the sender's own event time, shifted by the buffer.
         absolute_time = sender_event_time + self.buffer_ms / 1000.0
         playout_time = absolute_time
@@ -262,6 +263,11 @@ class JitterBuffer:
             # The absolute grid was out of reach for this event: the delay is
             # larger than the buffer, so the keying shifts by that much.
             self.stats_shifts += 1
+
+            # Same meaning as on the relative path: a shift after a long
+            # arrival gap is a manual-keying pattern, not a burst
+            if arrival_gap > 0.1:
+                self.stats_shift_after_gap += 1
 
             if self.debug:
                 print(f"[DEBUG] Late absolute time by {(now - absolute_time) * 1000:.1f}ms, "

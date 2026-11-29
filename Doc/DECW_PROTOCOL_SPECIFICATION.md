@@ -243,7 +243,10 @@ is bound to an ephemeral local port and sends to the receiver's port 7357.
   sender address resets the offset (and the jitter buffer); so does EOT.
   Clock drift between the machines is not tracked; it is negligible over a
   single transmission (50 ppm is 3 ms per minute) and the chaining floor below
-  absorbs it.
+  absorbs it. When a faster packet lowers the offset mid-transmission, only
+  events added afterwards use the new grid: they are scheduled slightly earlier
+  and, if that lands before an already scheduled state ends, the chaining floor
+  holds them back. The cost is at most a few counted timeline shifts.
 - Playout is `absolute + buffer`, but floored by the chained value described in
   §4.7: `playout = max(absolute + buffer, previous start + duration)`. The floor
   is not a fallback branch, it applies to every event. Its purpose is to

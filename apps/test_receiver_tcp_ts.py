@@ -50,6 +50,8 @@ def main():
     print("-" * 60)
     print("Waiting for connection...\n")
     
+    connections = 0
+    
     try:
         while True:
             # Accept connection
@@ -59,6 +61,7 @@ def main():
                 break
             
             print(f"[CONNECTED] Client: {addr[0]}:{addr[1]}")
+            connections += 1
             jitter_buffer.reset_connection("new connection")
             
             packet_count = 0
@@ -100,7 +103,7 @@ def main():
         print("\n" + "=" * 60)
         print("RECEPTION STATISTICS")
         print("=" * 60)
-        print("Total connections: (multiple)")
+        print(f"Total connections: {connections}")
         
         output.print_timing_stats()
         print("=" * 60)

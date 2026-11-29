@@ -327,7 +327,12 @@ def check_key_is_always_released(report):
 
 
 def check_flush_discards_queued_events(report):
-    """Events queued before a flush must not play after it."""
+    """Events queued before a flush must not play after it.
+
+    The stale pair (DOWN, UP) is due at 1000.30 / 1000.35. After the flush only
+    the new DOWN may be heard, and stop() adds the release UP: [True, False].
+    Without the flush the stale events play too, giving more than two calls.
+    """
     clock = VirtualClock(1000.0)
     heard = []
     with virtual_time(clock):
@@ -337,12 +342,11 @@ def check_flush_discards_queued_events(report):
         buffer.add_event_ts(False, 48, clock.now + 0.048)
         buffer.reset_connection("new connection")
         buffer.add_event_ts(True, 0, clock.now)   # first event of the new connection
-        deadline = clock.now + 2
-        while len(heard) < 1 and clock.now < deadline:
+        while clock.now < 1000.7:                 # well past the stale events
             _tick(clock, 0.01)
         buffer.stop()
     report('jitter buffer: a flush drops stale events, keeps new ones',
-           heard[:1] == [True], str(heard))
+           heard == [True, False], str(heard))
 
 
 def check_sender_clock_anchors_to_fastest_packet(report):
@@ -363,6 +367,22 @@ def check_sender_clock_anchors_to_fastest_packet(report):
            abs(first - 1000.30) < 1e-6 and abs(later - 1000.30) < 1e-6
            and abs(fresh - 1001.0) < 1e-6,
            f'first={first:.3f} later={later:.3f} fresh={fresh:.3f}')
+
+
+def check_ts_shift_after_gap_is_counted(report):
+    """timeline_shifts_after_gap must also work on the timestamp path."""
+    clock = VirtualClock(1000.0)
+    with virtual_time(clock):
+        buffer = JitterBuffer(0)
+        buffer.add_event_ts(True, 0, 1000.0)
+        clock.now = 1000.5                        # 500 ms later, already late
+        buffer.add_event_ts(False, 48, 1000.048)
+        clock.now = 1000.52                       # 20 ms later, still late
+        buffer.add_event_ts(True, 48, 1000.096)
+    stats = buffer.get_stats()
+    report('jitter buffer (TS): shifts after a long gap are counted',
+           (stats['timeline_shifts'], stats['timeline_shifts_after_gap']) == (2, 1),
+           f"shifts={stats['timeline_shifts']} after_gap={stats['timeline_shifts_after_gap']}")
 
 
 def check_tcp_eot_differs_from_disconnect(report):
@@ -557,6 +577,7 @@ def run_checks(report):
     check_key_is_always_released(report)
     check_flush_discards_queued_events(report)
     check_sender_clock_anchors_to_fastest_packet(report)
+    check_ts_shift_after_gap_is_counted(report)
     check_tcp_eot_differs_from_disconnect(report)
 
     for name, roundtrip in VARIANTS:
