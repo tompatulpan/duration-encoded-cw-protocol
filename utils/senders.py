@@ -35,6 +35,8 @@ class BaseSender:
         self.protocol = protocol
         self.sidetone = sidetone
         self.debug = debug
+        self.first_character = True  # Track if this is the first character
+        self.after_space = False  # Track if previous character was a space
     
     def send_packet(self, key_down, duration_ms):
         """Send a CW packet via the protocol.
@@ -62,8 +64,13 @@ class BaseSender:
         debug = debug_override if debug_override is not None else self.debug
         
         if char == ' ':
-            # Word space (additional delay beyond letter space)
-            time.sleep(timing['word_space'] / 1000.0)
+            # Word space. The previous character already waited a letter space,
+            # so only the remainder of the 7-dit word gap is due here. Sleeping
+            # a full word space would make the gap 10 dits and disagree with
+            # the duration the next element reports.
+            time.sleep(max(0, timing['word_space'] - timing['letter_space']) / 1000.0)
+            self.first_character = False
+            self.after_space = True
             return
         
         pattern = MORSE_CODE.get(char.upper())
@@ -78,7 +85,19 @@ class BaseSender:
                 duration = timing['dah']
             
             # Send key DOWN event with PREVIOUS state duration (UP/spacing)
-            prev_duration = 0 if i == 0 else timing['element_space']
+            # For first element of first character: prev=0
+            # For first element after a space: prev=word_space
+            # For first element of subsequent characters: prev=letter_space
+            # For other elements: prev=element_space
+            if self.first_character and i == 0:
+                prev_duration = 0
+            elif self.after_space and i == 0:
+                prev_duration = timing['word_space']
+                self.after_space = False
+            elif i == 0:
+                prev_duration = timing['letter_space']
+            else:
+                prev_duration = timing['element_space']
             
             # Allow subclass to add protocol-specific behavior before sending
             self.before_send_packet(True, prev_duration)
@@ -112,6 +131,10 @@ class BaseSender:
         
         # Letter space (wait after character)
         time.sleep(timing['letter_space'] / 1000.0)
+        
+        # Mark that we've sent at least one character
+        self.first_character = False
+        self.after_space = False
     
     def before_send_packet(self, key_down, duration_ms):
         """Hook for protocol-specific behavior before sending a packet.
@@ -148,6 +171,10 @@ class BaseSender:
         timing = wpm_to_timing(wpm)
         
         for _ in range(repeat):
+            # Reset for new message
+            self.first_character = True
+            self.after_space = False
+            
             for char in message:
                 print(char, end='', flush=True)
                 self.send_character(char, timing)

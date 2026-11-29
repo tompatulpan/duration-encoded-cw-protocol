@@ -15,12 +15,15 @@ from protocol.udp import CWProtocolUDP
 from protocol.stats import CWTimingStats
 from buffer.jitter import JitterBuffer
 from audio.sidetone import SidetoneGenerator
+from utils.decoder import SimpleMorseDecoder
 
 def main():
     parser = argparse.ArgumentParser(description='Test UDP CW Receiver (modular)')
     parser.add_argument('--port', type=int, default=7355, help='UDP port (default: 7355)')
     parser.add_argument('--jitter-buffer', type=int, default=0, help='Jitter buffer in ms (0=disabled)')
     parser.add_argument('--no-audio', action='store_true', help='Disable audio sidetone')
+    parser.add_argument('--decode', action='store_true', help='Enable Morse decoding')
+    parser.add_argument('--wpm', type=int, default=None, help='Expected WPM for decoding (default: auto-detect)')
     parser.add_argument('--debug', action='store_true', help='Enable debug output')
     args = parser.parse_args()
     
@@ -30,6 +33,12 @@ def main():
     
     # Create statistics tracker
     stats = CWTimingStats()
+    
+    # Create Morse decoder (if enabled)
+    decoder = SimpleMorseDecoder(wpm=args.wpm) if args.decode else None
+    # Use a list to store last_decoded so it can be modified in handle_event
+    last_decoded = [""]
+    show_decoded = [True]  # pause live updates while the buffer drains
     
     # Create audio sidetone (if enabled)
     sidetone = None
@@ -50,18 +59,25 @@ def main():
     
     # Playout callback
     def handle_event(key_down, duration_ms):
-        """Handle CW event (audio + visual)"""
-        # Unbuffered playout: transition on arrival. The sender already
-        # paces packets in real time, so sleeping the previous duration
-        # here would double-count it and stretch playout ~2x.
-        # Now transition to new state
+        """Handle CW event (audio + visual + decoding)"""
+        # Audio
         if sidetone:
             sidetone.set_key(key_down)
         
-        # Visual feedback
-        state = "■" if key_down else "·"
-        sys.stdout.write(state)
-        sys.stdout.flush()
+        # Decode Morse if enabled
+        if decoder:
+            decoder.add_event(key_down, duration_ms)
+            decoded_text = decoder.get_decoded_text().strip()
+            if show_decoded[0] and decoded_text and decoded_text != last_decoded[0]:
+                # Only print when decoded text changes
+                last_decoded[0] = decoded_text
+                sys.stdout.write(f"\r[DECODED] {decoded_text}  ")
+                sys.stdout.flush()
+        else:
+            # Original visual feedback (raw key states)
+            state = "■" if key_down else "·"
+            sys.stdout.write(state)
+            sys.stdout.flush()
         
         # Track statistics
         stats.add_event(key_down, duration_ms)
@@ -69,6 +85,10 @@ def main():
     # Start jitter buffer if enabled
     if jitter_buffer:
         jitter_buffer.start(handle_event)
+    else:
+        # For unbuffered mode, we need to handle events directly
+        # But the handle_event is called from recv_packet processing
+        pass
     
     print(f"\n[TEST] UDP Receiver listening on port {args.port}")
     print("[TEST] Using MODULAR protocol structure")
@@ -106,9 +126,23 @@ def main():
             
             # Check for EOT
             if packet.get('eot'):
-                print("\n[EOT] End of transmission")
+                show_decoded[0] = False   # the live line is finalised below
+                print()                   # close the live decode line
                 if jitter_buffer:
+                    # Drain first: the remaining events still have to be played
+                    # out (and decoded) before the text is complete
                     jitter_buffer.drain_buffer()
+
+                print("[EOT] End of transmission")
+
+                if decoder:
+                    decoded_text = decoder.flush().strip()
+                    print(f"[DECODED] {decoded_text}")
+                    decoder.reset()
+                    last_decoded[0] = ""
+                show_decoded[0] = True
+
+                if jitter_buffer:
                     print("\n[BUFFER] Statistics:")
                     buffer_stats = jitter_buffer.get_stats()
                     for key, value in buffer_stats.items():

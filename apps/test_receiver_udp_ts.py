@@ -15,12 +15,15 @@ from protocol.udp_ts import CWProtocolUDPTimestamp, UDP_TS_PORT
 from protocol.stats import CWTimingStats
 from buffer.jitter import JitterBuffer
 from audio.sidetone import SidetoneGenerator
+from utils.decoder import SimpleMorseDecoder
 
 def main():
     parser = argparse.ArgumentParser(description='Test UDP+TS CW Receiver (modular)')
     parser.add_argument('--port', type=int, default=UDP_TS_PORT, help=f'UDP port (default: {UDP_TS_PORT})')
     parser.add_argument('--jitter-buffer', type=int, default=150, help='Jitter buffer in ms (default: 150ms for WiFi)')
     parser.add_argument('--no-audio', action='store_true', help='Disable audio sidetone')
+    parser.add_argument('--decode', action='store_true', help='Enable Morse decoding')
+    parser.add_argument('--wpm', type=int, default=None, help='Expected WPM for decoding (default: auto-detect)')
     parser.add_argument('--debug', action='store_true', help='Enable debug output')
     args = parser.parse_args()
     
@@ -42,6 +45,11 @@ def main():
             print(f"[AUDIO] Warning: Could not initialize audio: {e}")
             print("[AUDIO] Continuing without audio (visual only)")
     
+    # Create Morse decoder (if enabled)
+    decoder = SimpleMorseDecoder(wpm=args.wpm) if args.decode else None
+    last_decoded = [""]
+    show_decoded = [True]  # pause live updates while the buffer drains
+    
     # Create jitter buffer
     jitter_buffer = JitterBuffer(args.jitter_buffer)
     jitter_buffer.debug = args.debug
@@ -49,14 +57,23 @@ def main():
     
     # Playout callback
     def handle_event(key_down, duration_ms):
-        """Handle CW event (audio + visual)"""
+        """Handle CW event (audio + visual + decoding)"""
         if sidetone:
             sidetone.set_key(key_down)
         
-        # Visual feedback
-        state = "■" if key_down else "·"
-        sys.stdout.write(state)
-        sys.stdout.flush()
+        # Decode Morse if enabled
+        if decoder:
+            decoder.add_event(key_down, duration_ms)
+            decoded_text = decoder.get_decoded_text().strip()
+            if show_decoded[0] and decoded_text and decoded_text != last_decoded[0]:
+                last_decoded[0] = decoded_text
+                sys.stdout.write(f"\r[DECODED] {decoded_text}  ")
+                sys.stdout.flush()
+        else:
+            # Visual feedback
+            state = "■" if key_down else "·"
+            sys.stdout.write(state)
+            sys.stdout.flush()
         
         # Track statistics
         stats.add_event(key_down, duration_ms)
@@ -96,8 +113,21 @@ def main():
             
             # Check for EOT
             if key_down == 'EOT':
-                print("\n[EOT] End of transmission")
+                show_decoded[0] = False   # the live line is finalised below
+                print()                   # close the live decode line
+
+                # Drain first: the remaining events still have to be played out
+                # (and decoded) before the text is complete
                 jitter_buffer.drain_buffer()
+
+                print("[EOT] End of transmission")
+
+                if decoder:
+                    decoded_text = decoder.flush().strip()
+                    print(f"[DECODED] {decoded_text}")
+                    decoder.reset()
+                    last_decoded[0] = ""
+                show_decoded[0] = True
                 
                 # Show buffer statistics
                 print("\n[BUFFER] Statistics:")

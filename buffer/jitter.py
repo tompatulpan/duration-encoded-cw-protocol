@@ -31,6 +31,7 @@ class JitterBuffer:
         self.running = False
         self.callback = None
         self.last_event_end_time = None  # When previous event finishes
+        self.last_event_start = None  # When the currently playing state began
         self.last_arrival = None
         
         # Statistics tracking
@@ -128,6 +129,7 @@ class JitterBuffer:
         # Reset if there's a long gap (>2 seconds) between transmissions
         if self.last_arrival and (arrival_time - self.last_arrival) > 2.0:
             self.last_event_end_time = None
+            self.last_event_start = None
             # Clear old events from queue
             while not self.event_queue.empty():
                 try:
@@ -159,16 +161,19 @@ class JitterBuffer:
                 print(f"[DEBUG] Word space detected ({arrival_gap*1000:.0f}ms gap) - resetting timeline to maintain buffer")
             # Reset timeline: schedule this event with full buffer headroom
             self.last_event_end_time = None
+            self.last_event_start = None
         
-        if self.last_event_end_time is None:
+        if self.last_event_start is None:
             # First event OR post-word-space: schedule buffer_ms from now
             playout_time = now + self.buffer_ms / 1000.0
             if self.debug:
                 print(f"[DEBUG] First event: playout in {self.buffer_ms}ms")
         else:
-            # Subsequent events: start when previous event finished
-            # Trust the packet timing - it already encodes correct durations
-            playout_time = self.last_event_end_time
+            # The duration in a DECW event is the length of the state it
+            # replaces, so the switch to this event happens exactly that long
+            # after that state began. Advancing by the event's own duration
+            # instead would hold every state for the previous one's length.
+            playout_time = self.last_event_start + duration_ms / 1000.0
             
             if self.debug:
                 delay_to_playout = (playout_time - now) * 1000
@@ -177,8 +182,9 @@ class JitterBuffer:
         # ADAPTIVE: If event would be late, shift it forward
         if playout_time < now:
             lateness = (now - playout_time) * 1000
-            # Event is late - shift forward with minimal margin
-            playout_time = now + 0.01
+            # Event is late - shift forward by the smallest margin that keeps
+            # the queue ordered; 10ms was coarse enough to distort CW timing
+            playout_time = now + 0.001
             self.stats_shifts += 1
             
             # Track if this shift was after a long arrival gap (manual keying pattern)
@@ -200,7 +206,10 @@ class JitterBuffer:
         if queue_size > self.stats_max_queue:
             self.stats_max_queue = queue_size
         
-        # Track when THIS event will end (for scheduling next event)
+        # Track when THIS event will start and end. The start anchors the next
+        # event's switch time; the end is only a hint for draining, because the
+        # true length of this state arrives with the following event.
+        self.last_event_start = playout_time
         self.last_event_end_time = playout_time + duration_ms / 1000.0
         self.last_arrival = arrival_time
     
@@ -226,7 +235,7 @@ class JitterBuffer:
         # ADAPTIVE: If event would be late, shift it forward
         if playout_time < now:
             lateness = (now - playout_time) * 1000
-            playout_time = now + 0.01
+            playout_time = now + 0.001
             self.stats_shifts += 1
             
             if self.debug:
@@ -238,6 +247,10 @@ class JitterBuffer:
         
         # Add to queue
         self.event_queue.put((playout_time, key_down, duration_ms))
+        
+        # Track when THIS event will start and end
+        self.last_event_start = playout_time
+        self.last_event_end_time = playout_time + duration_ms / 1000.0
         
         # Track max queue depth
         queue_size = self.event_queue.qsize()
@@ -281,8 +294,10 @@ class JitterBuffer:
                 
                 if delay > 0:
                     time.sleep(delay)
-                elif delay < -0.5:
-                    # Event is very late (>500ms), skip it
+                elif delay < -0.5 and not self.event_queue.empty():
+                    # Backlog: drop this event rather than replay stale keying.
+                    # Never drop the last queued event - that would cut the end
+                    # of a transmission and lose elements from the decode.
                     print(f"\n[WARNING] Dropped late event (delay: {-delay*1000:.0f}ms)")
                     continue
                 
@@ -300,9 +315,17 @@ class JitterBuffer:
                 continue
     
     def drain_buffer(self, timeout=2.0):
-        """Wait for buffer to empty (called on EOT)"""
+        """Wait for buffer to empty (called on EOT)
+
+        The queue can be empty while the last event is still playing out, so
+        also wait for the scheduled end of the last known event.
+        """
         start = time.time()
-        while not self.event_queue.empty() and (time.time() - start) < timeout:
+        while (time.time() - start) < timeout:
+            now = time.time()
+            if self.event_queue.empty():
+                if self.last_event_end_time is None or now >= self.last_event_end_time:
+                    break
             time.sleep(0.01)
         
         # Note: We deliberately do NOT reset last_event_end_time here
@@ -316,6 +339,7 @@ class JitterBuffer:
         """Full reset for new connection - clears all state including gap statistics"""
         # Clear timing state
         self.last_event_end_time = None
+        self.last_event_start = None
         self.last_arrival = None
         
         # Clear queue

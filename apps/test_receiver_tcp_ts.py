@@ -15,12 +15,15 @@ from protocol.tcp_ts import CWProtocolTCPTimestamp, TCP_TS_PORT
 from protocol.stats import CWTimingStats
 from buffer.jitter import JitterBuffer
 from audio.sidetone import SidetoneGenerator
+from utils.decoder import SimpleMorseDecoder
 
 def main():
     parser = argparse.ArgumentParser(description='Test TCP+TS CW Receiver (modular)')
     parser.add_argument('--port', type=int, default=TCP_TS_PORT, help=f'TCP port (default: {TCP_TS_PORT})')
     parser.add_argument('--jitter-buffer', type=int, default=150, help='Jitter buffer in ms (default: 150ms for TCP)')
     parser.add_argument('--no-audio', action='store_true', help='Disable audio sidetone')
+    parser.add_argument('--decode', action='store_true', help='Enable Morse decoding')
+    parser.add_argument('--wpm', type=int, default=None, help='Expected WPM for decoding (default: auto-detect)')
     parser.add_argument('--debug', action='store_true', help='Enable debug output')
     args = parser.parse_args()
     
@@ -50,16 +53,30 @@ def main():
     jitter_buffer.debug = args.debug
     print(f"[BUFFER] Jitter buffer: {args.jitter_buffer}ms (timestamp-based scheduling)")
     
+    # Create Morse decoder (if enabled)
+    decoder = SimpleMorseDecoder(wpm=args.wpm) if args.decode else None
+    last_decoded = [""]
+    show_decoded = [True]  # pause live updates while the buffer drains
+    
     # Playout callback
     def handle_event(key_down, duration_ms):
-        """Handle CW event (audio + visual)"""
+        """Handle CW event (audio + visual + decoding)"""
         if sidetone:
             sidetone.set_key(key_down)
         
-        # Visual feedback
-        state = "■" if key_down else "·"
-        sys.stdout.write(state)
-        sys.stdout.flush()
+        # Decode Morse if enabled
+        if decoder:
+            decoder.add_event(key_down, duration_ms)
+            decoded_text = decoder.get_decoded_text().strip()
+            if show_decoded[0] and decoded_text and decoded_text != last_decoded[0]:
+                last_decoded[0] = decoded_text
+                sys.stdout.write(f"\r[DECODED] {decoded_text}  ")
+                sys.stdout.flush()
+        else:
+            # Visual feedback
+            state = "■" if key_down else "·"
+            sys.stdout.write(state)
+            sys.stdout.flush()
         
         # Track statistics
         stats.add_event(key_down, duration_ms)
@@ -97,13 +114,24 @@ def main():
                 
                 if result is None:
                     # EOT or connection closed
-                    if protocol.is_connected():
-                        print("\n[EOT] End of transmission")
-                    else:
-                        print("\n[DISCONNECTED] Client disconnected")
-                    
-                    # Drain buffer
+                    show_decoded[0] = False   # the live line is finalised below
+                    print()                   # close the live decode line
+
+                    # Drain first: the remaining events still have to be played
+                    # out (and decoded) before the text is complete
                     jitter_buffer.drain_buffer()
+
+                    if protocol.is_connected():
+                        print("[EOT] End of transmission")
+                    else:
+                        print("[DISCONNECTED] Client disconnected")
+                    
+                    if decoder:
+                        decoded_text = decoder.flush().strip()
+                        print(f"[DECODED] {decoded_text}")
+                        decoder.reset()
+                        last_decoded[0] = ""
+                    show_decoded[0] = True
                     
                     # Show statistics
                     if packet_count > 0:

@@ -29,18 +29,9 @@ import threading
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
 
-MORSE_CODE = {
-    'A': '.-',    'B': '-...',  'C': '-.-.',  'D': '-..',   'E': '.',
-    'F': '..-.',  'G': '--.',   'H': '....',  'I': '..',    'J': '.---',
-    'K': '-.-',   'L': '.-..',  'M': '--',    'N': '-.',    'O': '---',
-    'P': '.--.',  'Q': '--.-',  'R': '.-.',   'S': '...',   'T': '-',
-    'U': '..-',   'V': '...-',  'W': '.--',   'X': '-..-',  'Y': '-.--',
-    'Z': '--..',
-    '0': '-----', '1': '.----', '2': '..---', '3': '...--', '4': '....-',
-    '5': '.....', '6': '-....', '7': '--...', '8': '---..', '9': '----.',
-    '/': '-..-.',  '?': '..--..', '.': '.-.-.-', ',': '--..--',
-}
+from utils.morse import MORSE_CODE
 
 PASS = []
 FAIL = []
@@ -125,6 +116,20 @@ def unit_tests():
     p2.sequence_number = 255
     p2.create_packet(True, 10)
     report("sequence wrap at 256", p2.sequence_number == 0)
+
+
+def decoder_tests():
+    """Decoder unit tests, shared with tests/decoder_test.py."""
+    print("\n=== Unit tests: utils/decoder.py ===")
+    from decoder_test import run_checks
+    run_checks(report)
+
+
+def digital_tests():
+    """Digital round-trip tests, shared with tests/digital_roundtrip_test.py."""
+    print("\n=== Digital round-trip: text -> packets -> text ===")
+    from digital_roundtrip_test import run_checks
+    run_checks(report)
 
 
 # ---------------------------------------------------------------
@@ -284,6 +289,8 @@ def main():
     pb = args.port_base
 
     unit_tests()
+    decoder_tests()
+    digital_tests()
 
     # repeat=2 exercises inter-transmission state: the EOT must not
     # desync the receiver's sequence/loss tracking between repetitions,
