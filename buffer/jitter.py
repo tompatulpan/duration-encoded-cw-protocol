@@ -13,6 +13,11 @@ class JitterBuffer:
     
     # Maximum recommended buffer size
     MAX_BUFFER_MS = 1000
+
+    # Lateness beyond which an event is skipped instead of played. Normal
+    # network delay and jitter never reach this; it only guards against a
+    # stalled thread or a suspended machine replaying a burst of backlog.
+    MAX_LATENESS = 2.0
     
     def __init__(self, buffer_ms=100):
         """
@@ -39,6 +44,7 @@ class JitterBuffer:
         self.stats_shifts = 0
         self.stats_shift_after_gap = 0  # Shifts after >100ms arrival gap (manual keying)
         self.stats_max_queue = 0
+        self.stats_dropped = 0  # events skipped because the link stalled
         
         # Adaptive word space detection
         self.word_space_base_threshold = 0.250  # 250ms base threshold (increased from 200ms for WiFi)
@@ -233,21 +239,40 @@ class JitterBuffer:
         arrival_time = time.time()
         now = arrival_time
         
-        # Schedule playout: sender's event time + buffer headroom
-        playout_time = sender_event_time + self.buffer_ms / 1000.0
-        
-        if self.debug:
-            delay_to_playout = (playout_time - now) * 1000
-            print(f"[DEBUG] TS-based scheduling: {delay_to_playout:.1f}ms from now")
-        
-        # ADAPTIVE: If event would be late, shift it forward
-        if playout_time < now:
-            lateness = (now - playout_time) * 1000
-            playout_time = now + 0.001
+        # Schedule playout: the sender's own event time, shifted by the buffer.
+        absolute_time = sender_event_time + self.buffer_ms / 1000.0
+        playout_time = absolute_time
+
+        # A state may never be shorter than the wire says it is. The absolute
+        # grid is only reachable while the link delay stays inside the buffer;
+        # when it is not - a stalled link, a WiFi burst, a TCP retransmit that
+        # delivers several events at once - every event of the delayed window
+        # has its absolute time in the past already, and clamping each one to
+        # "now" would squeeze a whole character into a click. Chaining from the
+        # previous state (its start plus this event's duration) is the boundary
+        # the sender's own clock would have produced, so the rhythm survives
+        # and only shifts.
+        if self.last_event_start is not None:
+            chained = self.last_event_start + duration_ms / 1000.0
+            if chained > playout_time:
+                playout_time = chained
+
+        if absolute_time < now:
+            # The absolute grid was out of reach for this event: the delay is
+            # larger than the buffer, so the keying shifts by that much.
             self.stats_shifts += 1
-            
+
             if self.debug:
-                print(f"[DEBUG] LATE EVENT! Shifted by {lateness:.1f}ms")
+                print(f"[DEBUG] Late absolute time by {(now - absolute_time) * 1000:.1f}ms, "
+                      f"playout in {(playout_time - now) * 1000:.1f}ms")
+
+        if playout_time < now:
+            # Even the chained boundary is behind us: the receiver itself fell
+            # behind the keying, and the shift here is unavoidable.
+            playout_time = now + 0.001
+
+            if self.debug:
+                print("[DEBUG] Chained time also past - shifted to now")
         
         # Track headroom
         time_until_playout = playout_time - now
@@ -303,11 +328,16 @@ class JitterBuffer:
                 
                 if delay > 0:
                     time.sleep(delay)
-                elif delay < -0.5 and not self.event_queue.empty():
-                    # Backlog: drop this event rather than replay stale keying.
-                    # Never drop the last queued event - that would cut the end
-                    # of a transmission and lose elements from the decode.
-                    print(f"\n[WARNING] Dropped late event (delay: {-delay*1000:.0f}ms)")
+                elif delay < -self.MAX_LATENESS:
+                    # A delay must be heard, not swallowed: playing the event
+                    # late keeps every element on the air, only shifted. Only a
+                    # pathological stall (a suspended machine, a frozen thread)
+                    # is skipped, because replaying seconds of backlog would
+                    # dump it as a burst.
+                    self.stats_dropped += 1
+                    print(f"\n[WARNING] Skipped event {(-delay * 1000):.0f}ms late "
+                          f"(link stalled, {self.stats_dropped} skipped)")
+                    self.last_event_start = None  # re-anchor the next arrival
                     continue
                 
                 # Track key-down time for watchdog
@@ -396,7 +426,8 @@ class JitterBuffer:
             'queued_events': self.event_queue.qsize(),
             'timeline_shifts': self.stats_shifts,
             'timeline_shifts_after_gap': self.stats_shift_after_gap,
-            'max_queue_depth': self.stats_max_queue
+            'max_queue_depth': self.stats_max_queue,
+            'skipped_events': self.stats_dropped
         }
         
         if self.stats_delays:
@@ -418,3 +449,4 @@ class JitterBuffer:
         self.stats_shifts = 0
         self.stats_shift_after_gap = 0
         self.stats_max_queue = 0
+        self.stats_dropped = 0

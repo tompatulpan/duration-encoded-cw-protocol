@@ -1007,9 +1007,8 @@ volume = 0.3
 ## References
 
 ### Related Documentation
-- `Doc/TCP_TS_PROTOCOL_SPECIFICATION.md` - Protocol details
-- `test_implementation/DOC/CW_PROTOCOL_SPECIFICATION.md` - Packet format
-- `test_implementation/README.md` - Current usage examples
+- `Doc/DECW_PROTOCOL_SPECIFICATION.md` - v2 protocol details
+- `versions/v1-legacy/DOC/TCP_TS_PROTOCOL_SPECIFICATION.md` - v1 TCP-TS spec (the scripts listed above are v1)
 
 ### External Resources
 - PyInstaller docs: https://pyinstaller.org/en/stable/

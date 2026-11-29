@@ -294,6 +294,75 @@ def check_queue_order(report):
            order == ['DOWN', 'UP', 'DOWN'], ' -> '.join(order))
 
 
+def check_late_events_are_heard(report):
+    """A late event must be heard late, not skipped.
+
+    Keying fidelity is the product; the decoder is a test aid. A network delay
+    should reach the operator as a delay. Only a pathological stall - seconds
+    of backlog - may skip events.
+    """
+    def play(stall_seconds):
+        clock = VirtualClock(1000.0)
+        heard = []
+        with virtual_time(clock):
+            buffer = JitterBuffer(0)
+            # Three elements 48 ms apart, queued for the near future
+            buffer.add_event_ts(True, 0, 1000.5)
+            buffer.add_event_ts(False, 48, 1000.548)
+            buffer.add_event_ts(True, 48, 1000.596)
+            clock.now = 1000.0 + stall_seconds   # thread wakes up this late
+            buffer.start(lambda key_down, duration: heard.append((key_down, clock.now)))
+            deadline = clock.now + 5
+            while (not buffer.event_queue.empty()) and clock.now < deadline:
+                clock.sleep(0.001)
+            buffer.stop()
+        return heard, buffer.stats_dropped
+
+    heard, skipped = play(0.7)
+    report('jitter buffer: a 700 ms delay is played, not swallowed',
+           len(heard) == 3 and skipped == 0, f'{len(heard)} played, {skipped} skipped')
+
+    heard, skipped = play(3.0)
+    report('jitter buffer: a 3 s stall skips instead of bursting',
+           skipped >= 1 and len(heard) < 3, f'{len(heard)} played, {skipped} skipped')
+
+
+def check_ts_delay_shifts_not_collapses(report):
+    """A delayed burst on a timestamp link must keep every element length.
+
+    The absolute sender clock is only reachable while the link delay stays
+    inside the buffer. Past that, the whole delayed window arrives with its
+    timestamps already behind us. Clamping each event to "now" would stack the
+    states on top of each other and deliver a letter as a click. The durations
+    are on the wire, so the buffer chains them instead: the delay is heard once
+    as a longer state, and every element after it keeps its true length - also
+    when the link recovers and the absolute clock is reachable again.
+    """
+    clock = VirtualClock(1000.0)
+    with virtual_time(clock):
+        buffer = JitterBuffer(50)
+        # 25 wpm: dit 48 ms, dah 144 ms. Events 1-3 sit in a 300 ms stall.
+        durations = [0, 48, 48, 144, 144, 48, 48]
+        stalled = {1, 2, 3}
+        timestamp = 1000.0
+        for index, duration in enumerate(durations):
+            if index:
+                timestamp += duration / 1000.0
+            clock.now = 1000.30 if index in stalled else max(clock.now, timestamp)
+            buffer.add_event_ts(index % 2 == 0, duration, timestamp)
+        spans = _spans(_drain(buffer))
+
+    held = [round(ms) for _, ms in spans]
+    # The stall is absorbed by the element that was on the air when it struck;
+    # every element after it must be held for exactly its own length.
+    wants = durations[2:]
+    ok = (len(held) == len(wants) + 1
+          and held[0] >= 200
+          and all(abs(got - want) <= 2 for got, want in zip(held[1:], wants)))
+    report('jitter buffer (TS): a delayed burst keeps every element', ok,
+           f'held={held}')
+
+
 def expected_pattern(message, timing):
     """Element and gap lengths straight from the Morse table."""
     elements, gaps = [], []
@@ -364,6 +433,8 @@ TEMPO_VARIANTS = (
 def run_checks(report):
     """report(name, ok, detail) records one check."""
     check_queue_order(report)
+    check_late_events_are_heard(report)
+    check_ts_delay_shifts_not_collapses(report)
 
     for name, roundtrip in VARIANTS:
         for wpm in (15, 20, 25, 30, 40, 50, 60):

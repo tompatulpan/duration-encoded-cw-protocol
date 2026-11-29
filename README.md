@@ -15,7 +15,7 @@ Diagram source: [`Doc/diagrams/two_pc_setup.svg`](Doc/diagrams/two_pc_setup.svg)
 
 Duration-Encoded CW (DECW) is a protocol for transmitting Morse code timing information over IP networks (UDP/TCP) intended primarily for **remote control**. Unlike text-based approaches, DECW transmits **raw key events with precise timing**, preserving the operator's natural keying rhythm and "fist".
 
-Each packet contains the **duration** of the event, not just **state changes**. This makes DECW robust against network jitter, as each event is self-contained and can be scheduled independently.
+Each packet carries the **duration** of a key state, not just **state changes**. Every event is self-describing, so a late packet still says exactly how long the state it reports lasted - the receiver never has to infer timing from arrival times.
 
 **Status:** 🚧 In development - Features and structure subject to change
 
@@ -39,32 +39,29 @@ duration of the previous state:
 - Manual keying: When key changes state, send packet with new state + previous state's duration
 - Example: Press key → starts timer → release key (180ms later) → send `[UP][180ms]`
 - Receiver: Play each state for its specified duration
-- End-of-Transmission (EOT): a header-only packet with the Break flag set, telling the receiver to drain its jitter buffer
-- Durations use variable resolution: 1ms steps up to 63ms, 2ms steps to 126ms, 8ms steps up to a 384ms cap (practical WPM range ~10-60)
+- End-of-Transmission (EOT): base UDP sends a header-only packet with the Break flag set, the timestamp variants send a `state=0xFF` record. Either way it means "drain the buffer, this transmission is done"
+- Base UDP durations use variable resolution: 1ms steps up to 63ms, 2ms steps to 126ms, then 8ms steps - the largest value the wire can carry is **376ms**, and values in that band round down (150ms arrives as 144ms). The timestamp variants carry raw milliseconds
 
 **Benefits:**
-- Self-contained packets (no dependency on previous packets)
-- Jitter tolerant (duration preserved even if packet arrives late)
-- Simpler receiver (just schedule event for X milliseconds)
-- Better packet loss recovery (lost packet affects only one event)
+- Self-describing packets: a late event still carries its own length
+- Jitter tolerant: timing survives a delayed or coalesced arrival
+- Simple receiver: play a state, then play the next when the duration says so
+- A lost packet costs the element it carried; the schedule re-anchors on the next event that does arrive
 
 ### Protocol Variants
 
-v2 (active, modular) implements three variants:
+Three variants, each with its own wire format and port:
 
-- **UDP** - Low latency, best for LAN (`protocol/udp.py`)
-- **UDP+Timestamps** - Burst-resistant timing (`protocol/udp_ts.py`)
-- **TCP+Timestamps** - Reliable delivery, burst-resistant, WiFi-optimized (`protocol/tcp_ts.py`)
+| Variant | Port | Module | Use |
+| --- | --- | --- | --- |
+| **UDP** | 7355 | `protocol/udp.py` | Lowest latency; LAN |
+| **UDP+Timestamps** | 7357 | `protocol/udp_ts.py` | Burst-resistant timing over internet paths |
+| **TCP+Timestamps** | 7356 | `protocol/tcp_ts.py` | Reliable delivery; WiFi, cellular, congested links |
 
-v1 (legacy, archived) additionally has duration-based TCP and UDP+TS variants.
-The WebSocket variant lives in the separate web platform project
-([`../web_platform_tcp/`](../web_platform_tcp/)).
-
-See [VERSIONS.md](VERSIONS.md) for the project version map. Detailed documentation:
-
-- v2 (active, modular): [`apps/`](apps/) - test senders/receivers using the modular structure
-- v1 (legacy, archived): [`versions/v1-legacy/`](versions/v1-legacy/)
-- Web platform (separate repo): [`../web_platform_tcp/`](../web_platform_tcp/)
+Full wire format, timing rules and receiver behaviour:
+[Doc/DECW_PROTOCOL_SPECIFICATION.md](Doc/DECW_PROTOCOL_SPECIFICATION.md).
+Test senders and receivers: [`apps/`](apps/). A WebSocket variant lives in the
+separate web platform project ([`../web_platform_tcp/`](../web_platform_tcp/)).
 
 ---
 
@@ -79,16 +76,16 @@ them - not audio, not rig control.
 | Site | Hardware |
 | --- | --- |
 | Local (you) | Paddles or straight key, plus a sound card for sidetone |
-| Remote (radio) | Radio, plus a key interface on GPIO / relay / USB-serial |
+| Remote (radio) | Radio, plus a key interface on GPIO / relay |
 
-Send and receive must come from the same protocol version - v1 and v2 use
-different wire formats. Working pairs:
+Sender and receiver must implement the same variant; the three wire formats are
+not interchangeable. Working pairs:
 
-| Local PC (send) | Remote PC (receive, key the radio) | What you get |
+| Local PC (send) | Remote PC (receive) | What you get |
 | --- | --- | --- |
-| `versions/v1-legacy/cw_usb_key_sender_tcp_ts.py <remote-ip>` | `versions/v1-legacy/cw_gpio_output_tcp_ts.py --pin 17 --buffer 150` | The only end-to-end path today that keys a real radio |
-| [`../USB_HID/cw_xiao_sender_tcp_ts.py`](../USB_HID/cw_xiao_sender_tcp_ts.py) `<remote-ip> --wpm 25` | `apps/test_receiver_tcp_ts.py --jitter-buffer 150` | v2 HID paddles, remote side gives audio sidetone only |
+| [`../USB_HID/cw_xiao_sender_tcp_ts.py`](../USB_HID/cw_xiao_sender_tcp_ts.py) `<remote-ip> --wpm 25` | `apps/test_receiver_tcp_ts.py --jitter-buffer 150` | HID paddles locally, audio sidetone on the remote side |
 | `apps/test_sender_udp_ts.py <remote-ip> 25 "CQ CQ"` | `apps/test_receiver_udp_ts.py --jitter-buffer 150` | Typed text, useful for bench testing the link |
+| `apps/test_sender_udp.py <remote-ip> 20 "CQ"` | `apps/test_receiver_udp.py --jitter-buffer 50` | Base UDP pair, lowest latency |
 
 ### What happens on one key press
 
@@ -106,20 +103,30 @@ The protocol preserves a shape, not a clock:
 
 ```
 your hand:    ▁▔▔▁▔▔▔▔▁▔▔▁
-on the wire:  [UP|60][UP|180][UP|60][UP|60][UP|180] ...
+on the wire:  [DOWN|60][UP|60][DOWN|180][UP|60] ...
 radio key:    ···▁▔▔▁▔▔▔▔▁▔▔▁     same shape, shifted by the buffer
 ```
 
 ### Points worth knowing
 
 - **Keying is one-way.** Events flow local → remote; TCP+TS acknowledges only at
-  the transport level. You hear the radio through a separate audio path, e.g.
-  JackTrip as described in
-  [hamlib-integration.md](versions/v1-legacy/DOC/hamlib-integration.md).
-- **The remote side must be reachable.** Port-forward UDP 7357 or TCP 7356 on
-  the remote router, or run both PCs over a VPN.
+  the transport level. You hear the radio through a separate audio path, for
+  example JackTrip.
+- **The remote side must be reachable.** Port-forward UDP 7355, UDP 7357 or TCP
+  7356, matching the variant you use, or run both PCs over a VPN.
 - **Buffer sizing:** LAN 0 ms, good internet 50-100 ms, poor internet/WiFi
   150-200 ms.
+- **A delay is heard, not swallowed.** The buffer carries lateness into the
+  keying instead of discarding elements: an event that arrives late is played
+  late, so the rhythm shifts rather than losing a dit. Only a stall beyond 2 s
+  skips events, and the statistics report `skipped_events` when that happens.
+  On base UDP a detected word space re-anchors the timeline, which is what keeps
+  drift from building up across a long transmission. The timestamp variants
+  schedule on the sender's own clock and never play a state shorter than the
+  duration on the wire, so a burst that delivers several events at once is heard
+  as one long element followed by the correct ones - never as a click.
+  Fidelity of the keyed output comes first; decoding is a test aid, so a delay
+  that garbles the decoded text is acceptable.
 - **Slow keying compresses word gaps on base UDP.** That format caps a timing
   at 384 ms, and the largest value it can actually carry decodes as 376 ms -
   which is 7 dits only from about 22 WPM upwards. Below that the word gap
@@ -127,11 +134,9 @@ radio key:    ···▁▔▔▁▔▔▔▔▁▔▔▁     same shape, shifted
   recovers the word break, because a saturated spacing is read as "at least
   this long". The timestamp variants carry raw milliseconds and are unaffected,
   so use UDP+TS or TCP+TS for very slow keying.
-- **Version mismatch is silent.** A v1 sender will not drive a v2 receiver, or
-  the reverse - both may even use port 7355. Keep both ends on one version.
-- **v2 receivers are audio-only for now.** The apps in `apps/` produce sidetone
-  but do not drive GPIO, so keying a real radio today means the v1 GPIO output
-  receivers, or wiring `audio/gpio.py` (`GPIOKeyer`) into your own receiver.
+- **The apps are audio-only for now.** The receivers in `apps/` produce sidetone
+  but do not drive GPIO, so keying a real radio means wiring `audio/gpio.py`
+  (`GPIOKeyer`) into a receiver of your own.
 - **PTT is not a DECW signal.** Bit 2 of the header is reserved for it and always
   sent as 0; the radio follows the key line (break-in), or you switch PTT from
   the same interface.
@@ -140,25 +145,28 @@ radio key:    ···▁▔▔▁▔▔▔▔▁▔▔▁     same shape, shifted
 
 ## Quick Start
 
-The active v2 implementation is the modular structure at the repository root
-(`protocol/`, `buffer/`, `audio/`, `keyer/`, `apps/`). The complete legacy
-implementation with all variants is in [`versions/v1-legacy/`](versions/v1-legacy/).
+The implementation is the modular structure at the repository root
+(`protocol/`, `buffer/`, `audio/`, `keyer/`, `utils/`, `apps/`).
 
 ### Installation
 
 **Linux (Fedora):**
 ```bash
-sudo dnf install -y python3-pyaudio python3-pyserial python3-numpy portaudio
-sudo usermod -a -G dialout $USER  # For serial port access, then log out/in
+sudo dnf install -y python3-pyaudio python3-numpy portaudio
 ```
 
 **Linux (Ubuntu/Debian):**
 ```bash
-sudo apt install -y python3-pyaudio python3-serial python3-numpy portaudio19-dev
-sudo usermod -a -G dialout $USER  # For serial port access, then log out/in
+sudo apt install -y python3-pyaudio python3-numpy portaudio19-dev
 ```
 
-### Basic Usage (v2, modular)
+`pyaudio` and `numpy` are only needed for sidetone; the protocol and buffer
+modules are stdlib-only, and a missing audio stack falls back to visual output.
+GPIO output needs `RPi.GPIO` on the receiver, and the iambic keyer needs
+`../vail-adapter-lib` installed as a package - both optional, see
+[requirements.txt](requirements.txt).
+
+### Basic Usage
 
 ```bash
 # Start receiver (terminal 1)
@@ -185,35 +193,13 @@ incomplete character, then the settled text after `[EOT]`. Decoding estimates
 the keying speed from the received elements, so `--wpm` is only a seed and can
 be left out when the speed is unknown.
 
-### Basic Usage (v1, legacy)
-
-```bash
-cd versions/v1-legacy/
-
-# Start receiver
-python3 cw_receiver.py
-
-# Send automated text (in another terminal)
-python3 cw_auto_sender.py localhost 20 "CQ CQ CQ DE SM5ABC"
-
-# Interactive line-by-line sender
-python3 cw_interactive_sender.py localhost 25
-
-# Hardware key (USB serial adapter)
-python3 cw_usb_key_sender.py localhost iambic-b 25 /dev/ttyUSB0
-```
-
 ### Network Jitter Buffer
 
 For internet/WAN use, enable the jitter buffer to smooth network timing variations:
 
 ```bash
-# Recommended for internet use (v2)
+# Recommended for internet use
 python3 apps/test_receiver_udp_ts.py --jitter-buffer 100
-
-# v1 legacy receiver (duration-based UDP)
-cd versions/v1-legacy/
-python3 cw_receiver.py --jitter-buffer 100
 
 # For TCP timestamp version (WiFi-optimized)
 python3 apps/test_receiver_tcp_ts.py --jitter-buffer 150
@@ -228,7 +214,7 @@ python3 apps/test_receiver_tcp_ts.py --jitter-buffer 150
 
 ## Testing
 
-The automated loopback harness (`tests/loopback_test.py`) validates the v2 wire
+The automated loopback harness (`tests/loopback_test.py`) validates the wire
 format and all three sender/receiver pairs over 127.0.0.1, with no network or
 audio hardware required:
 
@@ -261,18 +247,18 @@ Morse table rather than from the sender, so a shift between states cannot hide.
 
 ## Implementation Overview
 
-### Terminal-Based Python Implementation
+### Modular structure
 
-The [`versions/v1-legacy/`](versions/v1-legacy/) directory contains the complete legacy Python reference implementation with:
-
-- **Multiple protocol variants** (UDP, UDP+timestamps, TCP, TCP+timestamps)
-- **Automated senders** (text-to-CW conversion)
-- **Interactive senders** (line-by-line keying)
-- **Physical key support** (USB serial adapters, iambic keyers)
-- **GPIO output** (Raspberry Pi - drive transmitter relays)
-- **Detailed documentation** (protocol specs, tuning guides)
-
-See [versions/v1-legacy/README.md](versions/v1-legacy/README.md) for complete technical documentation.
+| Directory | Contents |
+| --- | --- |
+| `protocol/` | `base.py` (header, event byte, timing code), `udp.py`, `udp_ts.py`, `tcp_ts.py`, `stats.py` |
+| `buffer/` | `jitter.py` - jitter buffer, relative and timestamp-based scheduling |
+| `audio/` | `sidetone.py` (`SidetoneGenerator`), `gpio.py` (`GPIOKeyer`) |
+| `keyer/` | Iambic keyer wrapper around `../vail-adapter-lib` |
+| `utils/` | `morse.py` (Morse table, WPM timing), `senders.py` (`BaseSender` and the per-variant senders), `decoder.py` |
+| `apps/` | Test senders and receivers for the three variants |
+| `tests/` | Loopback harness and the two focused suites |
+| `Doc/` | Protocol specification and supporting documents |
 
 ### Web Platform Implementation
 
@@ -289,12 +275,8 @@ See [../web_platform_tcp/README.md](../web_platform_tcp/README.md) for web platf
 ---
 
 ## Hardware Setup
-Here we have a coupleof options.
 
-### Serial or USB-interface alternatives
-- USB HID interface
-- USB HID (Vail adapter)
-- Serial Interface
+The local key is a paddle or straight key behind a USB HID interface.
 
 ### USB HID Physical Key Interface
 
@@ -328,43 +310,31 @@ See this - https://vailadapter.com/
 
 **Note** Will require the same firmware as the HID interface.
 
-### USB Serial Adapter for Physical Keys
+### Keyer features
 
-**Pin assignments:**
-```
-DB-9 or USB-TTL adapter:
-├─ Pin 8 (CTS) ──→ Dit paddle (or straight key)
-├─ Pin 6 (DSR) ──→ Dah paddle
-└─ Pin 5 (GND) ──→ Common ground
-```
-For straight key: Connect key between CTS and GND  
-For iambic: Connect dit paddle to CTS, dah paddle to DSR
-
-### Interfaces features together with the Sender-software
-- **Iambic-keyer**
+- **Iambic keyer**
 - **Straight key mode**
 - **Real-time sidetone**
 
 ### Raspberry Pi GPIO Output
 
-For driving physical transmitter keying circuits:
+To drive a physical transmitter keying circuit, wire `audio/gpio.py`
+(`GPIOKeyer`) into your receiver. It is a class, not a CLI app:
 
-```bash
-cd versions/v1-legacy/
+```python
+from audio.gpio import GPIOKeyer
 
-# Basic usage (GPIO 17, active-high)
-python3 cw_gpio_output.py
-
-# Custom GPIO pin with buffer
-python3 cw_gpio_output.py --pin 23 --buffer 150
-
+keyer = GPIOKeyer(pin=17, active_high=True)   # BCM numbering
+# in the jitter buffer playout callback:
+#     keyer.set_key_state(key_down)
+# on shutdown:
+#     keyer.cleanup()
 ```
 
-**Hardware connection:** GPIO Pin → Relay/Transistor → Transmitter Key Input
+**Hardware connection:** GPIO pin → relay/transistor → transmitter key input
 
-See [versions/v1-legacy/README.md](versions/v1-legacy/README.md) for complete hardware setup details.
-
-**Note** Serial interfaces can behave porly depending on supported sampling speed!
+The GPIO line follows playout timing, so run the receiver with a jitter buffer
+(50 ms on a LAN, 150-200 ms over WiFi) exactly as you would for sidetone.
 
 ---
 
@@ -372,22 +342,14 @@ See [versions/v1-legacy/README.md](versions/v1-legacy/README.md) for complete ha
 
 ### Protocol Specifications
 
-- [TCP-TS Protocol Specification](Doc/TCP_TS_PROTOCOL_SPECIFICATION.md) - TCP with timestamps for WiFi/burst-resistant timing
-- [Timestamp Protocol Example](Doc/TIMESTAMP_PROTOCOL_EXAMPLE.md) - Detailed timing trace examples
+- [DECW Protocol Specification](Doc/DECW_PROTOCOL_SPECIFICATION.md) - wire format, timing model and receiver rules for all three variants
+- [Event Batching Proposal](Doc/EVENT_BATCHING_PROPOSAL.md) - not implemented, background only
 
 ### Implementation Documentation
 
-Complete technical documentation is in the implementation directories:
-
-- **[versions/v1-legacy/README.md](versions/v1-legacy/README.md)** - Python implementation guide (legacy)
-  - Protocol specifications (packet format, timing)
-  - Protocol variants (UDP, TCP)
-  - Usage examples and command-line options
-  - Jitter buffer tuning and configuration
-  - Hardware setup (GPIO, USB serial)
-  - Network performance and testing
-  
-- **[../web_platform_tcp/README.md](../web_platform_tcp/README.md)** - Web platform guide
+- **[VERSIONS.md](VERSIONS.md)** - project version map and directory layout
+- **[Doc/WINDOWS_NATIVE_APPS.md](Doc/WINDOWS_NATIVE_APPS.md)** - native Windows application notes
+- **[../web_platform_tcp/README.md](../web_platform_tcp/README.md)** - web platform guide (separate project)
   - WebSocket implementation
   - Browser requirements
   - Deployment instructions
@@ -397,19 +359,17 @@ Complete technical documentation is in the implementation directories:
 
 ## Project Status & Future Ideas
 
-**Currently implemented (v2, modular):**
+**Currently implemented:**
 - ✅ UDP, UDP+timestamps and TCP+timestamps protocol variants
 - ✅ Jitter buffer with word space detection
+- ✅ Reference Morse decoder for testing (`utils/decoder.py`, `--decode` on the receivers)
 - ✅ Automated loopback test harness (wire format + all three pairs)
 - ✅ Audio sidetone
 - ✅ GPIO output (Raspberry Pi)
 - ✅ Iambic keyer (via `keyer/` wrapper around `../vail-adapter-lib`)
 
-**Also available (v1 legacy / related projects):**
-- ✅ Duration-based TCP and UDP+TS variants (`versions/v1-legacy/`)
-- ✅ Hardware key support, USB serial (`versions/v1-legacy/`)
+**Related projects:**
 - ✅ USB HID paddle interface (`../USB_HID/`)
-- ✅ Real-time CW decoder (v1, web platform)
 - ✅ Web platform, experimental (`../web_platform_tcp/`)
 
 **Future possibilities:**

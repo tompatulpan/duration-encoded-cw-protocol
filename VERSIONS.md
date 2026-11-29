@@ -19,6 +19,9 @@ jitter buffer and sidetone logic.
 - UDP packet format: 3 bytes `[sequence][key state][duration]`
 - TCP packet format: length-prefix framing
 - Includes FEC experiment (`FEC/`) and extensive docs (`DOC/`)
+- `DOC/` also holds the original TCP-TS specification and the timestamp trace
+  (`TCP_TS_PROTOCOL_SPECIFICATION.md`, `TIMESTAMP_PROTOCOL_EXAMPLE.md`). Both
+  describe v1 and its own-state duration model; they are not the v2 spec
 - Nothing in v2 imports from v1; it is kept as reference only
 
 **Do not develop here.** Bug fixes belong in v2 modules.
@@ -30,7 +33,7 @@ Layered structure extracted from v1 (started January 2026 on branch
 the branch is kept as an archive and is behind `main`):
 
 ```
-protocol/   base.py (packet encode/decode, 4-byte header + event bytes)
+protocol/   base.py (packet encode/decode, 3-byte header + event bytes)
             udp.py, udp_ts.py, tcp_ts.py, stats.py
 buffer/     jitter.py (JitterBuffer - relative and timestamp-based scheduling)
 audio/      sidetone.py (SidetoneGenerator), gpio.py (GPIOKeyer)
@@ -52,14 +55,16 @@ no `transport/` or `utils/` layers, and no pip packaging - `keyer/` wraps
 
 Important notes:
 
-- v2 uses a **new packet format** (4-byte header: flags/sequence/client_id,
-  then 1 event byte per key event). It is wire-incompatible with v1 even
-  though UDP duration-based traffic uses the same port 7355.
+- v2 uses a **new packet format** (3-byte header: flags/sequence/client_id,
+  then 1 event byte per key event, so a data packet is 4 bytes). It is
+  wire-incompatible with v1 even though UDP duration-based traffic uses the
+  same port 7355.
 - The duration-based TCP module (`protocol/tcp.py`) was never extracted;
-  only `tcp_ts.py` exists. Use v1's `cw_protocol_tcp.py` if you need
-  duration-based TCP, or port it.
-- Word/letter spaces slower than ~384 ms cannot be encoded by the v2 timing
-  scheme (capped at 384 ms); practical WPM range is ~10-60.
+  only `tcp_ts.py` exists. v1 has `cw_protocol_tcp.py` if you need it.
+- The base-UDP timing scheme cannot encode a spacing beyond **376 ms** (the
+  8 ms band saturates there, not at the nominal 384 ms), which limits 7-dit
+  word gaps to about 22 WPM and above. The timestamp variants carry raw
+  milliseconds and have no such limit.
 
 ## Related projects (outside this repository)
 
