@@ -41,6 +41,7 @@ class SimpleMorseDecoder:
     MIN_ELEMENT = 0.3        # elements shorter than this are noise
     MIN_PLAUSIBLE = 12.0     # nothing shorter than this is real keying (~100 WPM)
     SATURATED_SPACING = 376.0  # top code point of the base format (0x7F)
+    SATURATED_CEILING = 384.0  # the base format's stated cap, just above it
     MAX_EVENTS = 20000       # safety cap for a single transmission
 
     def __init__(self, wpm=None):
@@ -107,11 +108,16 @@ class SimpleMorseDecoder:
         The base UDP format cannot express a spacing above 376 ms, so a word
         space at slow speed arrives clamped: at 10 WPM it is 840 ms on the air
         but 376 on the wire. A clamped spacing means "at least this long",
-        which at those speeds is a word break even though the ratio of the dit
+        which at those speeds is a word break even though the ratio to the dit
         is too small for the normal test to see it.
+
+        The clamped window is bounded above as well as below, because only the
+        base format produces exactly that value. Without the upper bound, a
+        letter space of a slow timestamp-variant sender (raw milliseconds, 400
+        ms at 9 WPM) would be mistaken for a word gap.
         """
         return (spacing >= self.CHAR_SPACE_MAX * dit
-                or spacing >= self.SATURATED_SPACING)
+                or self.SATURATED_SPACING <= spacing <= self.SATURATED_CEILING)
 
     def _measure(self, events):
         """Collect spacings and element durations from the events."""

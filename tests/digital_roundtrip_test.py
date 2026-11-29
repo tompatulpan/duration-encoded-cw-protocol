@@ -376,6 +376,13 @@ def run_checks(report):
         text = roundtrip('CQ DE', 10)
         report(f'{name}: full spacing at 10 wpm', text == 'CQ DE', text)
 
+    # The saturation rule belongs to the base format. A timestamp sender
+    # carries raw milliseconds, so its letter space at 9 wpm (400 ms) sits
+    # above the base ceiling and must not be read as a word gap.
+    for name, roundtrip in (('UDP+TS', roundtrip_udp_ts), ('TCP+TS', roundtrip_tcp_ts)):
+        text = roundtrip('CQ DE', 9)
+        report(f'{name}: letter gaps at 9 wpm stay letters', text == 'CQ DE', text)
+
     report('UDP: word space fits the 384 ms cap at 25 wpm',
            wpm_to_timing(25)['word_space'] < 384, str(wpm_to_timing(25)['word_space']))
     report('UDP: word space exceeds the cap at 10 wpm',
