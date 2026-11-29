@@ -276,6 +276,42 @@ def run_pair(name, sender_cmd, receiver_cmd, message, wpm, verbose,
             recv.stop()
 
 
+def decode_check(py, port, message, wpm, verbose):
+    """Real sockets, real time: the decoded text must match the message."""
+    print("\n=== Loopback: UDP with --decode ===")
+    recv = None
+    try:
+        recv = Receiver([py, 'apps/test_receiver_udp.py', '--port', str(port),
+                         '--no-audio', '--decode', '--jitter-buffer', '50'])
+        if not wait_for(recv, "listening"):
+            report("decode: receiver starts", False, "no ready marker")
+            return
+
+        sender = subprocess.run(
+            [py, 'apps/test_sender_udp.py', '127.0.0.1', str(wpm), message,
+             '--port', str(port), '--no-sidetone'],
+            cwd=REPO, capture_output=True, text=True, timeout=120)
+
+        wait_for(recv, "[EOT]", timeout=15)
+        time.sleep(1.0)
+        output = recv.stop()
+
+        if verbose:
+            print(f"--- sender output ---\n{sender.stdout}")
+            print(f"--- receiver output ---\n{output}")
+
+        decoded = None
+        for line in output.replace('\r', '\n').splitlines():
+            if line.startswith("[DECODED]"):
+                decoded = line[len("[DECODED]"):].strip()
+        report("decode: sender exits cleanly", sender.returncode == 0,
+               f"rc={sender.returncode}")
+        report(f"decode: {message!r} recovered", decoded == message, f"got {decoded!r}")
+    finally:
+        if recv is not None:
+            recv.stop()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--message', default='CQ TEST')
@@ -320,6 +356,8 @@ def main():
         args.message, args.wpm, args.verbose,
         ready_marker="Waiting for connection",
         check_loss=False, repeat=2)
+
+    decode_check(py, pb + 9, 'CQ DE SM0ONR', args.wpm, args.verbose)
 
     print("\n" + "=" * 60)
     print(f"RESULTS: {len(PASS)} passed, {len(FAIL)} failed")

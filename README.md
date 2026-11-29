@@ -120,6 +120,11 @@ radio key:    ···▁▔▔▁▔▔▔▔▁▔▔▁     same shape, shifted
   the remote router, or run both PCs over a VPN.
 - **Buffer sizing:** LAN 0 ms, good internet 50-100 ms, poor internet/WiFi
   150-200 ms.
+- **Slow keying loses word gaps on base UDP.** That format caps a timing at
+  384 ms, which is 7 dits only from about 22 WPM upwards. Word gaps stay
+  readable down to roughly 11 WPM because the decoder allows for the cap; below
+  that the words run together. The timestamp variants carry raw milliseconds
+  and are unaffected, so use UDP+TS or TCP+TS for very slow keying.
 - **Version mismatch is silent.** A v1 sender will not drive a v2 receiver, or
   the reverse - both may even use port 7355. Keep both ends on one version.
 - **v2 receivers are audio-only for now.** The apps in `apps/` produce sidetone
@@ -160,6 +165,10 @@ python3 apps/test_receiver_udp.py --jitter-buffer 50
 # Send automated text (terminal 2)
 python3 apps/test_sender_udp.py localhost 20 "CQ CQ CQ DE SM5ABC"
 
+# Decode what is received back to text (opt-in, off by default)
+python3 apps/test_receiver_udp.py --jitter-buffer 50 --decode
+python3 apps/test_receiver_udp.py --jitter-buffer 50 --decode --wpm 20
+
 # UDP with timestamps (burst-resistant)
 python3 apps/test_receiver_udp_ts.py --jitter-buffer 150
 python3 apps/test_sender_udp_ts.py localhost 20 "CQ CQ"
@@ -168,6 +177,11 @@ python3 apps/test_sender_udp_ts.py localhost 20 "CQ CQ"
 python3 apps/test_receiver_tcp_ts.py --jitter-buffer 150
 python3 apps/test_sender_tcp_ts.py localhost 20 "CQ CQ"
 ```
+
+Receivers print a live `[DECODED]` line that rewrites its last, still
+incomplete character, then the settled text after `[EOT]`. Decoding estimates
+the keying speed from the received elements, so `--wpm` is only a seed and can
+be left out when the speed is unknown.
 
 ### Basic Usage (v1, legacy)
 
@@ -222,10 +236,24 @@ python3 tests/loopback_test.py --wpm 30 --message "CQ"  # faster run
 python3 tests/loopback_test.py --verbose                 # show all output
 ```
 
-It runs unit tests of the packet encode/decode in `protocol/base.py`, then
-loopback tests of each pair (UDP, UDP+TS, TCP-TS) checking event counts, EOT
-handling, packet loss rate and received dit timing - including repeated
-transmissions that exercise EOT resynchronization. Exit code 0 = all pass.
+It runs unit tests of the packet encode/decode in `protocol/base.py`, the
+decoder tests in `tests/decoder_test.py`, the digital round-trip and tempo
+tests in `tests/digital_roundtrip_test.py`, then loopback tests of each pair
+(UDP, UDP+TS, TCP-TS) checking event counts, EOT handling, packet loss rate and
+received dit timing - including repeated transmissions that exercise EOT
+resynchronization, and a final pass that decodes a message through real
+sockets. Exit code 0 = all pass.
+
+The two focused suites run on their own, without network or audio:
+
+```bash
+python3 tests/digital_roundtrip_test.py   # text -> packets -> playout -> text
+python3 tests/decoder_test.py             # key events -> text, 10-60 WPM
+```
+
+`digital_roundtrip_test.py` also checks tempo: every key state must be held
+for its true length, with the expected dits, dahs and gaps derived from the
+Morse table rather than from the sender, so a shift between states cannot hide.
 
 ---
 

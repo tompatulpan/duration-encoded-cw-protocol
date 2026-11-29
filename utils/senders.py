@@ -195,13 +195,6 @@ class BaseSender:
         pass
 
 
-class UDPBaseSender(BaseSender):
-    """Base sender for UDP protocol variants."""
-    
-    def __init__(self, protocol, sidetone=None, debug=False):
-        super().__init__(protocol, sidetone, debug)
-
-
 class UDPSender(BaseSender):
     """Sender for basic UDP protocol (duration-based)."""
     
@@ -259,28 +252,3 @@ class TCPTSSender(BaseSender):
     def send_eot(self):
         """Send EOT via TCP-TS protocol."""
         self.protocol.send_eot()
-
-
-def create_sender(protocol_type, protocol, dest_addr=None, sidetone=None, debug=False):
-    """Factory function to create appropriate sender based on protocol type.
-    
-    Args:
-        protocol_type: 'udp', 'udp_ts', or 'tcp_ts'
-        protocol: Protocol handler instance
-        dest_addr: Destination address (required for udp_ts)
-        sidetone: Optional sidetone generator
-        debug: Enable debug output
-        
-    Returns:
-        Appropriate sender instance
-    """
-    if protocol_type == 'udp':
-        return UDPSender(protocol, sidetone, debug)
-    elif protocol_type == 'udp_ts':
-        if dest_addr is None:
-            raise ValueError("dest_addr required for UDP-TS protocol")
-        return UDPTSSender(protocol, dest_addr, sidetone, debug)
-    elif protocol_type == 'tcp_ts':
-        return TCPTSSender(protocol, sidetone, debug)
-    else:
-        raise ValueError(f"Unknown protocol type: {protocol_type}")

@@ -206,19 +206,3 @@ class SimpleMorseDecoder:
         if self.events:
             self.decoded_text, self.dit_ms = self._decode(self.events)
         return self.decoded_text
-
-
-def decode_events_to_text(events, wpm=None):
-    """Decode a list of events to text.
-
-    Args:
-        events: List of (key_down, duration_ms) tuples
-        wpm: Optional keying speed used as a calibration fallback
-
-    Returns:
-        Decoded text string
-    """
-    decoder = SimpleMorseDecoder(wpm)
-    for key_down, duration_ms in events:
-        decoder.add_event(key_down, duration_ms)
-    return decoder.flush()

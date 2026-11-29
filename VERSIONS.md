@@ -8,7 +8,7 @@ is the authoritative map of what lives where and what is still used.
 | Version | Location | Status | Description |
 |---------|----------|--------|-------------|
 | **v1 - Legacy monolithic** | `versions/v1-legacy/` | Archived, reference only | Flat single-file scripts, one file per sender/receiver variant |
-| **v2 - Modular refactor** | `protocol/`, `buffer/`, `audio/`, `keyer/`, `apps/`, `tests/` | Active development (branch `refactor/modular-structure`) | Layered package structure, shared components |
+| **v2 - Modular refactor** | `protocol/`, `buffer/`, `audio/`, `keyer/`, `utils/`, `apps/`, `tests/` | Active development (on `main`) | Layered package structure, shared components |
 
 ## v1 - Legacy monolithic (`versions/v1-legacy/`)
 
@@ -25,8 +25,9 @@ jitter buffer and sidetone logic.
 
 ## v2 - Modular refactor (repository root)
 
-Layered structure extracted from v1 (branch `refactor/modular-structure`,
-started January 2026, migration completed October 2026):
+Layered structure extracted from v1 (started January 2026 on branch
+`refactor/modular-structure`, merged into `main` and completed October 2026;
+the branch is kept as an archive and is behind `main`):
 
 ```
 protocol/   base.py (packet encode/decode, 4-byte header + event bytes)
@@ -34,8 +35,12 @@ protocol/   base.py (packet encode/decode, 4-byte header + event bytes)
 buffer/     jitter.py (JitterBuffer - relative and timestamp-based scheduling)
 audio/      sidetone.py (SidetoneGenerator), gpio.py (GPIOKeyer)
 keyer/      wrapper around ../vail-adapter-lib (IambicKeyer, IambicKeyerSync)
+utils/      morse.py (MORSE_CODE, timing), senders.py (BaseSender and the
+            per-variant senders), decoder.py (SimpleMorseDecoder)
 apps/       test senders/receivers for UDP, UDP+TS and TCP+TS
-tests/      loopback_test.py (automated wire-format + loopback harness)
+tests/      loopback_test.py          wire format, all pairs over sockets, decode
+            decoder_test.py           key events -> text, 10-60 WPM
+            digital_roundtrip_test.py text -> packets -> playout -> text, tempo
 ```
 
 The migration is complete. The original January 2026 planning documents

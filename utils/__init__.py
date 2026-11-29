@@ -9,25 +9,21 @@ Submodules:
 - decoder: Morse code decoding utilities
 """
 
-from .morse import MORSE_CODE, wpm_to_timing, text_to_elements
+from .morse import MORSE_CODE, wpm_to_timing
 from .senders import (
     BaseSender,
     UDPSender,
     UDPTSSender,
     TCPTSSender,
-    create_sender
 )
-from .decoder import SimpleMorseDecoder, decode_events_to_text
+from .decoder import SimpleMorseDecoder
 
 __all__ = [
     'MORSE_CODE',
     'wpm_to_timing',
-    'text_to_elements',
     'BaseSender',
     'UDPSender',
     'UDPTSSender',
     'TCPTSSender',
-    'create_sender',
     'SimpleMorseDecoder',
-    'decode_events_to_text'
 ]
