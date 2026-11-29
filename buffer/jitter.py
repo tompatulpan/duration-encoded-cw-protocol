@@ -55,6 +55,13 @@ class JitterBuffer:
         self.last_activity_time = None  # When last event was added (for stuck detection)
         # Stuck timeout adapts to buffer size (minimum 2s, or 2x buffer size)
         self.max_stuck_duration = max(2.0, (buffer_ms * 2) / 1000.0)
+
+        # Insertion counter for the queue. Two events can land on the same
+        # playout time (a duration that rounds to 0, or integer-millisecond
+        # sender timestamps), and without this the key state itself would
+        # break the tie - sorting every UP ahead of every DOWN at that
+        # instant and inverting the keying.
+        self._queue_seq = 0
         
         # Debug mode
         self.debug = False
@@ -198,8 +205,9 @@ class JitterBuffer:
         time_until_playout = playout_time - now
         self.stats_delays.append(time_until_playout * 1000.0)
         
-        # Add to priority queue (sorted by playout time)
-        self.event_queue.put((playout_time, key_down, duration_ms))
+        # Add to priority queue (sorted by playout time, then insertion order)
+        self.event_queue.put((playout_time, self._queue_seq, key_down, duration_ms))
+        self._queue_seq += 1
         
         # Track max queue depth
         queue_size = self.event_queue.qsize()
@@ -245,8 +253,9 @@ class JitterBuffer:
         time_until_playout = playout_time - now
         self.stats_delays.append(time_until_playout * 1000.0)
         
-        # Add to queue
-        self.event_queue.put((playout_time, key_down, duration_ms))
+        # Add to queue (sorted by playout time, then insertion order)
+        self.event_queue.put((playout_time, self._queue_seq, key_down, duration_ms))
+        self._queue_seq += 1
         
         # Track when THIS event will start and end
         self.last_event_start = playout_time
@@ -286,7 +295,7 @@ class JitterBuffer:
             
             try:
                 # Get next event (non-blocking with timeout)
-                playout_time, key_down, duration_ms = self.event_queue.get(timeout=0.01)
+                playout_time, _seq, key_down, duration_ms = self.event_queue.get(timeout=0.01)
                 
                 # Wait until playout time
                 now = time.time()

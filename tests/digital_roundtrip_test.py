@@ -189,10 +189,10 @@ def roundtrip_tcp_ts(message, wpm):
 # -------------------------------------------------------------------- tempo
 
 def _spans(scheduled):
-    """scheduled: [(playout_time, key_down, duration)] -> [(key_down, held_ms)]"""
-    scheduled = sorted(scheduled, key=lambda item: item[0])
+    """scheduled: [(playout_time, seq, key_down, duration)] -> [(key_down, held_ms)]"""
+    scheduled = sorted(scheduled, key=lambda item: (item[0], item[1]))
     spans = []
-    for (t0, key_down, _), (t1, _, _) in zip(scheduled, scheduled[1:]):
+    for (t0, _, key_down, _), (t1, _, _, _) in zip(scheduled, scheduled[1:]):
         spans.append((key_down, (t1 - t0) * 1000.0))
     return spans
 
@@ -275,6 +275,25 @@ def tempo_tcp_ts(message, wpm, buffer_ms=0):
         return _spans(_drain(buffer))
 
 
+def check_queue_order(report):
+    """Events on the same instant must keep their keyed order.
+
+    Timestamp senders use integer milliseconds, so two consecutive events can
+    share a playout time when a duration rounds to zero. If the queue broke
+    that tie on the key state, every UP would sort ahead of every DOWN at that
+    instant and the keying would be inverted.
+    """
+    clock = VirtualClock(1000.0)
+    with virtual_time(clock):
+        buffer = JitterBuffer(0)
+        buffer.add_event_ts(True, 48, 1001.0)
+        buffer.add_event_ts(False, 0, 1001.0)
+        buffer.add_event_ts(True, 0, 1001.0)
+        order = ['DOWN' if item[2] else 'UP' for item in _drain(buffer)]
+    report('jitter buffer: simultaneous events keep insertion order',
+           order == ['DOWN', 'UP', 'DOWN'], ' -> '.join(order))
+
+
 def expected_pattern(message, timing):
     """Element and gap lengths straight from the Morse table."""
     elements, gaps = [], []
@@ -344,6 +363,8 @@ TEMPO_VARIANTS = (
 
 def run_checks(report):
     """report(name, ok, detail) records one check."""
+    check_queue_order(report)
+
     for name, roundtrip in VARIANTS:
         for wpm in (15, 20, 25, 30, 40, 50, 60):
             text = roundtrip(MESSAGE, wpm)
