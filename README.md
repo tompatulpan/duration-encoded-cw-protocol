@@ -283,30 +283,38 @@ The local key is a paddle or straight key behind a USB HID interface.
 
 ### USB HID Physical Key Interface
 
-The **[`../USB_HID/`](../USB_HID/)** directory (separate project, one level up) contains a production-ready hardware interface:
+The hardware interface is provided by the shared library
+**[vail-adapter-lib](https://github.com/tompatulpan/vail-adapter-lib)**
+(cloned one level up as `../vail-adapter-lib/`, also wrapped by this repo's
+`keyer/` package):
 
 - **Seeedstudio XIAO SAMD21** microcontroller
 - **USB HID Keyboard protocol** (works on Linux/Windows/macOS)
+- **Python side**: `HIDReader` (raw hidraw paddle input), `PaddleManager`
+  (custom vs Vail firmware auto-detection), iambic keyers
+
 **Quick Start:**
 ```bash
 # 1. Upload firmware (Arduino IDE)
-cd ../USB_HID/xiao_samd21_hid_key/
-# Open .ino file, select Seeeduino XIAO board, upload
+#    Firmware sources: ../USB_HID/xiao_samd21_hid_key/ (sibling project)
+#    Open .ino file, select Seeeduino XIAO board, upload
 
 # 2. Wire your paddles
 #    XIAO D2 → Dit paddle → GND
 #    XIAO D1 → Dah paddle → GND
 
-# 3. Run sender (from ../USB_HID/)
-cd ../
-python3 cw_xiao_sender_tcp_ts.py <receiver_ip> --wpm 25 --debug
-
-# 4. Run receiver
-cd ../protocol/apps/
+# 3. Run receiver (this repo)
+cd apps/
 python3 test_receiver_tcp_ts.py --jitter-buffer 150
+
+# 4. Run a sender
+#    DECW test senders for this hardware live in the sibling
+#    ../USB_HID/ project (not part of this repo):
+cd ../USB_HID/
+python3 cw_xiao_sender_tcp_ts.py <receiver_ip> --wpm 25 --debug
 ```
 
-**See [../USB_HID/README.md](../USB_HID/README.md) for complete setup guide, troubleshooting, and technical details.**
+**See the [vail-adapter-lib README](https://github.com/tompatulpan/vail-adapter-lib/blob/main/README.md) for the Python API, firmware types, and udev setup.**
 
 ### Vail adapter hardware
 See this - https://vailadapter.com/
@@ -372,7 +380,7 @@ The GPIO line follows playout timing, so run the receiver with a jitter buffer
 - ✅ Iambic keyer (via `keyer/` wrapper around `../vail-adapter-lib`)
 
 **Related projects:**
-- ✅ USB HID paddle interface (`../USB_HID/`)
+- ✅ USB HID paddle interface ([vail-adapter-lib](https://github.com/tompatulpan/vail-adapter-lib))
 - ✅ Web platform, experimental (`../web_platform_tcp/`)
 
 **Future possibilities:**
